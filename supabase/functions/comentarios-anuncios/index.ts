@@ -52,8 +52,9 @@ export const REGLAS_BASE = `## Cómo respondemos los comentarios de los anuncios
 - Pregunta precio, talla, "info", "disponible?", "quiero", "cómo compro", "envían a…":
   Público: "¡Te escribimos al DM! ☺️"
   Privado: "¡Hola! Gracias por comentar 🤍 Somos American Vintage Club 🇺🇸, ropa americana vintage original. Publicamos todas las prendas primero en nuestro grupo VIP de WhatsApp: https://services.msgsndr.com/urls/l/cN8FlCZFOb
-  ¿Cómo comprar? Nos mandas la captura de la prenda que te gustó, la separas con S/10 y tienes 5 días para completar el pago. Enviamos a todo el Perú por Shalom 📦"
-  Si preguntó algo concreto (envío a su ciudad, talla, contraentrega), respóndelo primero en el DM con lo que diga el cerebro y después pon lo demás.
+  Ahí encuentras todas las prendas con sus precios y tallas ✨ ¿Cómo comprar? Nos mandas la captura de la prenda que te gustó, la separas con S/10 y tienes 5 días para completar el pago. Enviamos a todo el Perú por Shalom 📦"
+  Si preguntó algo concreto (envío a su ciudad, contraentrega), respóndelo en una línea con lo que diga el cerebro dentro del DM.
+  NUNCA le preguntes qué prenda o talla busca ni le pidas capturas: todo (prendas, precios y tallas) lo encuentra en el grupo VIP. El DM termina invitándolo a unirse al grupo.
 - Elogios ("qué lindo", "🔥", "😍"): público "¡Gracias! 🤍" y sin DM.
 - Solo etiqueta a un amigo o menciona a alguien: no responder.
 - Quejas, insultos, "estafa", spam u otros negocios: no responder y deja una nota para la dueña.`;
