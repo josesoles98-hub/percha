@@ -2,9 +2,18 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
 import { CatalogoCliente } from '@/components/catalogo/CatalogoCliente';
+import { PixelMeta } from '@/components/catalogo/PixelMeta';
 import { obtenerCatalogo } from '@/lib/catalogo';
 
 export const revalidate = 60;
+
+/**
+ * Píxel de Meta de cada catálogo (el mismo de la landing de la tienda), para
+ * armar el público de quienes miraron prendas y volver a mostrarles anuncios.
+ */
+const PIXEL_POR_CATALOGO: Record<string, string> = {
+  'av-club': '2797109057354100',
+};
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -27,5 +36,11 @@ export default async function CatalogoPage({ params }: Props) {
   const { slug } = await params;
   const catalogo = await obtenerCatalogo(slug);
   if (!catalogo) notFound();
-  return <CatalogoCliente catalogo={catalogo} slug={slug} />;
+  const pixel = PIXEL_POR_CATALOGO[slug];
+  return (
+    <>
+      {pixel && <PixelMeta id={pixel} />}
+      <CatalogoCliente catalogo={catalogo} slug={slug} />
+    </>
+  );
 }

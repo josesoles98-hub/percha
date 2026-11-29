@@ -12,6 +12,8 @@ import {
 } from '@/lib/catalogo';
 import { compararTallas } from '@/lib/tallas';
 
+import { eventoPixel } from './PixelMeta';
+
 const POR_PAGINA = 24;
 const CLAVE_GUARDADAS = 'percha-catalogo-guardadas';
 
@@ -140,6 +142,7 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
   //    el botón "atrás" del celular cierre la ficha en vez de salir ────────
   const abrir = useCallback((p: PrendaCatalogo) => {
     setAbierta(p);
+    eventoPixel('ViewContent', { content_ids: [p.codigo], content_type: 'product', value: p.precio, currency: 'PEN' });
     const url = new URL(window.location.href);
     url.searchParams.set('p', p.codigo);
     window.history.pushState({ prenda: p.codigo }, '', url);
@@ -542,6 +545,13 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
                 href={linkLasQuiero(tienda.whatsapp, guardadasVivas, tienda.simbolo)}
                 target="_blank"
                 rel="noreferrer"
+                onClick={() =>
+                  eventoPixel('Contact', {
+                    content_ids: guardadasVivas.map((g) => g.codigo),
+                    value: guardadasVivas.reduce((suma, g) => suma + g.precio, 0),
+                    currency: 'PEN',
+                  })
+                }
                 className="tap flex shrink-0 items-center gap-2 rounded-full bg-ink px-5 text-label font-semibold text-bg"
               >
                 <IconoWhatsApp />
@@ -910,6 +920,7 @@ function Detalle({
               href={linkLaQuiero(whatsapp, p, simbolo)}
               target="_blank"
               rel="noreferrer"
+              onClick={() => eventoPixel('Contact', { content_ids: [p.codigo], value: p.precio, currency: 'PEN' })}
               className="tap flex items-center justify-center gap-2.5 rounded-full bg-[#1fa855] px-5 py-4 text-body font-semibold text-white shadow-[0_10px_24px_-10px_rgb(31_168_85/0.7)] transition-transform active:scale-[0.98]"
             >
               <IconoWhatsApp />
