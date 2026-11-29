@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { accionAgente } from "@/lib/data/agente";
+import { Tarjeta } from "@/components/agente/AgenteBandeja";
+import { aBorrador, accionAgente, type Borrador } from "@/lib/data/agente";
 import {
   enviarMensaje,
   listarChats,
   mensajesDeChat,
+  pedirAlAgente,
   RESPUESTAS_RAPIDAS,
-  type BorradorDeChat,
   type ChatResumen,
   type MensajeDeChat,
 } from "@/lib/data/chats";
@@ -51,7 +52,7 @@ function useCadaRato(fn: () => void, ms: number, activo = true) {
   }, [ms, activo]);
 }
 
-export function ChatsApp() {
+export function ChatsApp({ storeId }: { storeId: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [chats, setChats] = useState<ChatResumen[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +93,7 @@ export function ChatsApp() {
       <Conversacion
         key={abierto.id}
         chat={abierto}
+        storeId={storeId}
         onCerrar={cerrar}
         onEnviado={(texto) =>
           setChats((cs) =>
@@ -212,17 +214,22 @@ export function ChatsApp() {
 
 function Conversacion({
   chat,
+  storeId,
   onCerrar,
   onEnviado,
 }: {
   chat: ChatResumen;
+  storeId: string;
   onCerrar: () => void;
   onEnviado: (texto: string) => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [mensajes, setMensajes] = useState<MensajeDeChat[] | null>(null);
   const [pendientes, setPendientes] = useState<MensajeDeChat[]>([]);
-  const [borrador, setBorrador] = useState<BorradorDeChat | null>(null);
+  const [borrador, setBorrador] = useState<Borrador | null>(null);
+  /** Panel del agente abierto (prendas, "La separó", "Pagó todo"…). */
+  const [verAgente, setVerAgente] = useState(false);
+  const [pidiendo, setPidiendo] = useState(false);
   const [texto, setTexto] = useState("");
   /** Si el texto salió de la sugerencia del agente: se envía por el agente (aprende de tus cambios). */
   const [desdeBorrador, setDesdeBorrador] = useState<string | null>(null);
@@ -241,7 +248,7 @@ function Conversacion({
     mensajesDeChat(supabase, chat.id)
       .then((r) => {
         setMensajes(r.mensajes);
-        setBorrador(r.borrador);
+        setBorrador(r.borrador ? aBorrador(r.borrador) : null);
         // Los enviados que HighLevel ya devuelve dejan de estar "enviando".
         setPendientes((ps) => ps.filter((p) => !r.mensajes.some((m) => m.de === "tienda" && m.texto.trim() === p.texto.trim())));
         setError(null);
@@ -269,6 +276,20 @@ function Conversacion({
     });
   };
 
+  const pedir = async () => {
+    setPidiendo(true);
+    setError(null);
+    try {
+      await pedirAlAgente(supabase, chat);
+      cargar();
+      setVerAgente(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "El agente no pudo responder");
+    } finally {
+      setPidiendo(false);
+    }
+  };
+
   const enviar = async () => {
     const t = texto.trim();
     if (!t) return;
@@ -288,6 +309,7 @@ function Conversacion({
     const draftId = desdeBorrador;
     setDesdeBorrador(null);
     setBorrador(null);
+    setVerAgente(false);
     onEnviado(t);
     try {
       if (draftId) {
@@ -366,15 +388,65 @@ function Conversacion({
       <div className="border-t border-line bg-bg px-3 pb-safe pt-2">
         {error && <p className="mb-2 text-caption text-status-sold">{error}</p>}
 
-        {borrador && !texto && !verRapidas && (
+        {borrador && !verRapidas && (
+          <div className="mb-2 overflow-hidden rounded-xl border border-accent/40 bg-accent-soft">
+            <button
+              type="button"
+              onClick={() => setVerAgente((v) => !v)}
+              className="flex w-full items-start gap-2 p-2.5 text-left"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-caption font-semibold">
+                  🤖 Agente
+                  {borrador.itemMatches.some((p) => p.elegida) ? " · reconocí la prenda" : ""}
+                  {borrador.suggestedAction === "reservar"
+                    ? " · separó"
+                    : borrador.suggestedAction === "pago_saldo"
+                      ? " · pagó"
+                      : ""}
+                </span>
+                {!verAgente && (
+                  <span className="mt-0.5 line-clamp-2 block whitespace-pre-wrap text-caption">
+                    {borrador.proposedReply || (borrador.humanNote ? `👀 ${borrador.humanNote}` : "Toca para ver las prendas y marcar")}
+                  </span>
+                )}
+              </span>
+              <span className="shrink-0 text-caption font-semibold text-accent">{verAgente ? "Cerrar ▴" : "Abrir ▾"}</span>
+            </button>
+            {!verAgente && borrador.proposedReply && !texto && (
+              <button
+                type="button"
+                onClick={() => poner(borrador.proposedReply ?? "", borrador.id)}
+                className="tap mx-2.5 mb-2.5 rounded-full bg-accent px-3 py-1.5 text-caption font-semibold text-accent-ink"
+              >
+                Usar esta respuesta
+              </button>
+            )}
+            {verAgente && (
+              <div className="max-h-[60dvh] overflow-y-auto border-t border-accent/20 bg-bg px-3 pb-3">
+                <Tarjeta
+                  key={borrador.id}
+                  borrador={borrador}
+                  storeId={storeId}
+                  enChat
+                  onListo={() => {
+                    setVerAgente(false);
+                    setTimeout(cargar, 800);
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {!borrador && !verRapidas && mensajes && (
           <button
             type="button"
-            onClick={() => poner(borrador.texto, borrador.id)}
-            className="mb-2 block w-full rounded-xl border border-accent/40 bg-accent-soft p-2.5 text-left"
+            onClick={pedir}
+            disabled={pidiendo}
+            className="tap mb-2 w-full rounded-xl border border-dashed border-accent/50 px-3 py-2 text-caption font-medium text-accent disabled:opacity-60"
           >
-            <span className="text-caption font-semibold">🤖 El agente sugiere · toca para usar</span>
-            <span className="mt-0.5 line-clamp-3 block whitespace-pre-wrap text-caption">{borrador.texto}</span>
-            {borrador.nota && <span className="mt-1 block text-caption text-muted">👀 {borrador.nota}</span>}
+            {pidiendo ? "🤖 El agente está leyendo el chat…" : "🤖 Pedir respuesta al agente (y marcar la prenda)"}
           </button>
         )}
 

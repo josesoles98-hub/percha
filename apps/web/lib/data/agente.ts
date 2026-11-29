@@ -133,7 +133,7 @@ export async function guardarAjustesCatalogo(
   return { ok: true };
 }
 
-function aBorrador(fila: Record<string, unknown>): Borrador {
+export function aBorrador(fila: Record<string, unknown>): Borrador {
   return {
     id: fila.id as string,
     contactName: (fila.contact_name as string | null) ?? null,

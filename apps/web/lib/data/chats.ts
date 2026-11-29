@@ -29,11 +29,6 @@ export interface MensajeDeChat {
   enviando?: boolean;
 }
 
-export interface BorradorDeChat {
-  id: string;
-  texto: string;
-  nota: string | null;
-}
 
 async function llamar<T>(supabase: SupabaseClient, body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('chats', { body });
@@ -57,7 +52,8 @@ export function listarChats(supabase: SupabaseClient) {
 }
 
 export function mensajesDeChat(supabase: SupabaseClient, conversationId: string) {
-  return llamar<{ mensajes: MensajeDeChat[]; borrador: BorradorDeChat | null }>(supabase, {
+  // `borrador` es la fila de agent_drafts tal cual: se convierte con aBorrador().
+  return llamar<{ mensajes: MensajeDeChat[]; borrador: Record<string, unknown> | null }>(supabase, {
     tipo: 'mensajes',
     conversationId,
   });
@@ -73,6 +69,17 @@ export function enviarMensaje(
     conversationId: chat.id,
     contactId: chat.contactId,
     texto,
+  });
+}
+
+/** Le pide al agente que lea el chat ahora y deje su respuesta (nunca la envía solo). */
+export function pedirAlAgente(supabase: SupabaseClient, chat: ChatResumen) {
+  return llamar<{ ok: true }>(supabase, {
+    tipo: 'sugerir',
+    conversationId: chat.id,
+    contactId: chat.contactId,
+    nombre: chat.nombre,
+    telefono: chat.telefono,
   });
 }
 

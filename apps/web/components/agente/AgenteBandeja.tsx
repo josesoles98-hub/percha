@@ -159,12 +159,22 @@ export function AgenteBandeja({
   );
 }
 
-function Tarjeta({
+/**
+ * Tarjeta de un borrador del agente. También se usa dentro de la pantalla
+ * Chats (`enChat`): ahí el chat ya está a la vista, así que no repite el
+ * nombre ni los mensajes.
+ */
+export function Tarjeta({
   borrador: b,
   storeId,
+  enChat = false,
+  onListo,
 }: {
   borrador: Borrador;
   storeId: string;
+  enChat?: boolean;
+  /** Se llama cuando se envió, descartó o aprobó algo (para recargar). */
+  onListo?: () => void;
 }) {
   const router = useRouter();
   const [buscando, setBuscando] = useState(false);
@@ -272,6 +282,7 @@ function Tarjeta({
       router.refresh();
       return;
     }
+    onListo?.();
     if (tipo === "accion") {
       setAviso({
         tipo: "ok",
@@ -284,7 +295,7 @@ function Tarjeta({
   }
 
   const nombre = b.contactName ?? b.phone ?? "Cliente";
-  const ultimos = b.transcript.slice(-5);
+  const ultimos = enChat ? [] : b.transcript.slice(-5);
   const hecha = b.actionStatus === "done";
   const hayAccion = accion !== "none" && !hecha;
   const marcaPercha =
@@ -293,8 +304,14 @@ function Tarjeta({
   const puedeElegir = !hecha;
 
   return (
-    <article className="enter rounded-[--radius-card] border border-line bg-bg p-4 shadow-card">
-      <header className="mb-3 flex items-baseline justify-between gap-3">
+    <article
+      className={
+        enChat
+          ? ""
+          : "enter rounded-[--radius-card] border border-line bg-bg p-4 shadow-card"
+      }
+    >
+      <header className={enChat ? "hidden" : "mb-3 flex items-baseline justify-between gap-3"}>
         <h2 className="truncate font-semibold">{nombre}</h2>
         <span className="shrink-0 text-caption text-muted" suppressHydrationWarning>
           {haceCuanto(b.lastInboundAt)}
@@ -369,7 +386,7 @@ function Tarjeta({
           {prendas.length > 0 && (
             <div className="mt-3 text-caption">
               <p className="mb-1.5 font-medium">
-                {aMano
+                {aMano.length
                   ? "🔍 Prenda que elegiste:"
                   : prendas[0]?.elegida
                     ? "📸 Reconocí la prenda de la foto:"

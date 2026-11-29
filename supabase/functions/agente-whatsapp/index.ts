@@ -1040,6 +1040,109 @@ async function revisarTienda(ajustes: Ajustes) {
   }
 }
 
+/**
+ * Redacta la respuesta de un chat y la guarda como borrador (o la envía sola
+ * si es simple y `autoEnvio`). La usa la vuelta del cron y el botón
+ * "Pedir al agente" de la pantalla Chats (ahí nunca se envía sola).
+ */
+async function redactarYGuardar(
+  ajustes: Ajustes,
+  conv: Conversacion,
+  mensajes: Mensaje[],
+  ultimo: Mensaje,
+  autoEnvio: boolean,
+): Promise<Record<string, unknown>> {
+
+  // El cliente volvió a escribir: los borradores viejos de este chat ya no sirven.
+  await supabase
+    .from('agent_drafts')
+    .update({ status: 'superseded', decided_at: new Date().toISOString() })
+    .eq('store_id', ajustes.store_id)
+    .eq('hl_conversation_id', conv.id)
+    .eq('kind', 'reply')
+    .eq('status', 'pending');
+
+  const base = {
+    store_id: ajustes.store_id,
+    hl_conversation_id: conv.id,
+    hl_contact_id: conv.contactId,
+    hl_last_message_id: ultimo.id,
+    contact_name: conv.fullName || conv.contactName || null,
+    phone: conv.phone ?? null,
+    last_inbound_at: ultimo.dateAdded,
+    transcript: mensajes.slice(-8).map((m) => ({
+      de: m.direction === 'inbound' ? 'cliente' : 'tienda',
+      texto: m.body ?? '',
+      adjuntos: m.attachments ?? [],
+      fecha: m.dateAdded,
+    })),
+  };
+
+  try {
+    const r = await prepararBorrador(ajustes, conv, mensajes);
+    if (!r.decision) {
+      await supabase.from('agent_drafts').insert({ ...base, status: 'error', error: r.error });
+      return { chat: conv.id, error: r.error };
+    }
+    const { decision, prendas, reconocida, propuesta: p } = r;
+
+    // Mensaje simple y el agente tiene permiso: se envía ya, sin esperar a la dueña.
+    let enviadoSolo = false;
+    if (autoEnvio && ajustes.auto_reply && p.soloSeguro && p.respuesta && !llevaNumerosDePago(p.respuesta)) {
+      // Mientras Claude pensaba, alguien pudo responder o el cliente escribir de nuevo.
+      const ahoraUltimo = (await mensajesDelChat(conv.id, 3)).at(-1);
+      if (ahoraUltimo?.id === ultimo.id) {
+        try {
+          await enviarWhatsApp(conv.contactId, p.respuesta);
+          enviadoSolo = true;
+        } catch (e) {
+          console.error('No se pudo enviar solo', conv.id, e);
+        }
+      }
+    }
+
+    await supabase.from('agent_drafts').insert({
+      ...base,
+      ...(enviadoSolo
+        ? { status: 'sent', final_reply: p.respuesta, decided_at: new Date().toISOString(), auto_sent: true }
+        : {}),
+      proposed_reply: p.respuesta || null,
+      needs_human: p.necesitaHumano,
+      human_note: p.nota || null,
+      suggested_action: p.accion,
+      action_data: {
+        marca: decision.prenda_marca,
+        talla: decision.prenda_talla,
+        tipo: decision.prenda_tipo,
+        precio_soles: p.precio,
+        saldo_soles: p.saldo,
+        monto_comprobante: decision.monto_comprobante,
+        intencion: decision.intencion,
+        item_id: p.itemId,
+      },
+      item_matches: prendas,
+    });
+
+    const nombre = base.contact_name ?? 'Cliente';
+    if (enviadoSolo) {
+      return { chat: conv.id, ok: true, enviadoSolo: true };
+    }
+    await avisar(
+      ajustes.store_id,
+      p.necesitaHumano ? `👀 ${nombre} te necesita` : `💬 Respuesta lista para ${nombre}`,
+      [reconocida ? `Prenda ${reconocida.code}` : '', p.nota || p.respuesta || 'Revisa el chat']
+        .filter(Boolean)
+        .join(' · '),
+    );
+    return { chat: conv.id, ok: true };
+  } catch (e) {
+    const mensaje = e instanceof Error ? e.message : String(e);
+    await supabase.from('agent_drafts').insert({ ...base, status: 'error', error: mensaje.slice(0, 500) });
+    return { chat: conv.id, error: mensaje };
+  }
+  return { chat: conv.id };
+}
+
 async function revisarTiendaConCandado(ajustes: Ajustes) {
   const chats = await chatsEsperandoRespuesta(ajustes.hl_location_id, CHATS_A_MIRAR);
   const ahora = Date.now();
@@ -1083,96 +1186,7 @@ async function revisarTiendaConCandado(ajustes: Ajustes) {
     if (existente) continue;
 
     procesados++;
-
-    // El cliente volvió a escribir: los borradores viejos de este chat ya no sirven.
-    await supabase
-      .from('agent_drafts')
-      .update({ status: 'superseded', decided_at: new Date().toISOString() })
-      .eq('store_id', ajustes.store_id)
-      .eq('hl_conversation_id', conv.id)
-      .eq('kind', 'reply')
-      .eq('status', 'pending');
-
-    const base = {
-      store_id: ajustes.store_id,
-      hl_conversation_id: conv.id,
-      hl_contact_id: conv.contactId,
-      hl_last_message_id: ultimo.id,
-      contact_name: conv.fullName || conv.contactName || null,
-      phone: conv.phone ?? null,
-      last_inbound_at: ultimo.dateAdded,
-      transcript: mensajes.slice(-8).map((m) => ({
-        de: m.direction === 'inbound' ? 'cliente' : 'tienda',
-        texto: m.body ?? '',
-        adjuntos: m.attachments ?? [],
-        fecha: m.dateAdded,
-      })),
-    };
-
-    try {
-      const r = await prepararBorrador(ajustes, conv, mensajes);
-      if (!r.decision) {
-        await supabase.from('agent_drafts').insert({ ...base, status: 'error', error: r.error });
-        resultados.push({ chat: conv.id, error: r.error });
-        continue;
-      }
-      const { decision, prendas, reconocida, propuesta: p } = r;
-
-      // Mensaje simple y el agente tiene permiso: se envía ya, sin esperar a la dueña.
-      let enviadoSolo = false;
-      if (ajustes.auto_reply && p.soloSeguro && p.respuesta && !llevaNumerosDePago(p.respuesta)) {
-        // Mientras Claude pensaba, alguien pudo responder o el cliente escribir de nuevo.
-        const ahoraUltimo = (await mensajesDelChat(conv.id, 3)).at(-1);
-        if (ahoraUltimo?.id === ultimo.id) {
-          try {
-            await enviarWhatsApp(conv.contactId, p.respuesta);
-            enviadoSolo = true;
-          } catch (e) {
-            console.error('No se pudo enviar solo', conv.id, e);
-          }
-        }
-      }
-
-      await supabase.from('agent_drafts').insert({
-        ...base,
-        ...(enviadoSolo
-          ? { status: 'sent', final_reply: p.respuesta, decided_at: new Date().toISOString(), auto_sent: true }
-          : {}),
-        proposed_reply: p.respuesta || null,
-        needs_human: p.necesitaHumano,
-        human_note: p.nota || null,
-        suggested_action: p.accion,
-        action_data: {
-          marca: decision.prenda_marca,
-          talla: decision.prenda_talla,
-          tipo: decision.prenda_tipo,
-          precio_soles: p.precio,
-          saldo_soles: p.saldo,
-          monto_comprobante: decision.monto_comprobante,
-          intencion: decision.intencion,
-          item_id: p.itemId,
-        },
-        item_matches: prendas,
-      });
-
-      const nombre = base.contact_name ?? 'Cliente';
-      if (enviadoSolo) {
-        resultados.push({ chat: conv.id, ok: true, enviadoSolo: true });
-        continue;
-      }
-      await avisar(
-        ajustes.store_id,
-        p.necesitaHumano ? `👀 ${nombre} te necesita` : `💬 Respuesta lista para ${nombre}`,
-        [reconocida ? `Prenda ${reconocida.code}` : '', p.nota || p.respuesta || 'Revisa el chat']
-          .filter(Boolean)
-          .join(' · '),
-      );
-      resultados.push({ chat: conv.id, ok: true });
-    } catch (e) {
-      const mensaje = e instanceof Error ? e.message : String(e);
-      await supabase.from('agent_drafts').insert({ ...base, status: 'error', error: mensaje.slice(0, 500) });
-      resultados.push({ chat: conv.id, error: mensaje });
-    }
+    resultados.push(await redactarYGuardar(ajustes, conv, mensajes, ultimo, true));
   }
 
   return { tienda: ajustes.store_id, revisados: chats.length, resultados };
@@ -1222,6 +1236,33 @@ Deno.serve(async (req) => {
       JSON.stringify({ datos, decision: r.decision, propuesta: r.decision ? r.propuesta : null, error: r.error }),
       { headers: { 'Content-Type': 'application/json' } },
     );
+  }
+
+  // Pedido desde la pantalla Chats: {"generar": {storeId, conversationId, contactId, nombre, telefono}}
+  // redacta YA la respuesta de ese chat y la guarda como borrador (nunca se envía sola).
+  if (cuerpo?.generar?.conversationId) {
+    const g = cuerpo.generar as { storeId: string; conversationId: string; contactId: string; nombre?: string; telefono?: string | null };
+    const t = (tiendas ?? []).find((x) => x.store_id === g.storeId) as Ajustes | undefined;
+    if (!t) return Response.json({ error: 'El agente está apagado para esta tienda' }, { status: 400 });
+    const mensajes = await mensajesDelChat(g.conversationId);
+    const ultimo = mensajes.filter((m) => m.direction === 'inbound').at(-1);
+    if (!ultimo) return Response.json({ error: 'El cliente aún no escribió nada' }, { status: 400 });
+    // Solo un borrador por mensaje: el viejo de este mismo mensaje (descartado, reemplazado
+    // o con error) se reemplaza por el nuevo.
+    await supabase
+      .from('agent_drafts')
+      .delete()
+      .eq('store_id', t.store_id)
+      .eq('hl_last_message_id', ultimo.id)
+      .neq('status', 'sent');
+    const conv = {
+      id: g.conversationId,
+      contactId: g.contactId,
+      fullName: g.nombre ?? null,
+      phone: g.telefono ?? null,
+      lastMessageDate: Date.now(),
+    } as Conversacion;
+    return Response.json(await redactarYGuardar(t, conv, mensajes, ultimo, false));
   }
 
   const resultados = [];

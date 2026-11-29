@@ -33,7 +33,8 @@ function responder(cuerpo: unknown, status = 200) {
 type Peticion =
   | { tipo: 'lista' }
   | { tipo: 'mensajes'; conversationId: string }
-  | { tipo: 'enviar'; conversationId: string; contactId: string; texto: string };
+  | { tipo: 'enviar'; conversationId: string; contactId: string; texto: string }
+  | { tipo: 'sugerir'; conversationId: string; contactId: string; nombre?: string; telefono?: string | null };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -96,10 +97,10 @@ Deno.serve(async (req) => {
         mensajesDelChat(peticion.conversationId, 40),
         admin
           .from('agent_drafts')
-          .select('id, proposed_reply, human_note, needs_human')
+          .select('*')
           .eq('store_id', ajustes.store_id)
           .eq('hl_conversation_id', peticion.conversationId)
-          .eq('status', 'pending')
+          .in('status', ['pending', 'error'])
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle(),
@@ -114,9 +115,9 @@ Deno.serve(async (req) => {
           adjuntos: m.attachments ?? [],
           fecha: m.dateAdded,
         })),
-        borrador: borrador?.proposed_reply
-          ? { id: borrador.id, texto: borrador.proposed_reply, nota: borrador.human_note }
-          : null,
+        // La fila entera: la app arma con ella la misma tarjeta de /agente
+        // (prendas reconocidas, "La separó" / "Pagó todo", buscar prenda…).
+        borrador: borrador ?? null,
       });
     }
 
@@ -133,6 +134,29 @@ Deno.serve(async (req) => {
         .eq('hl_conversation_id', peticion.conversationId)
         .eq('status', 'pending');
       return responder({ ok: true, messageId: r.messageId ?? null });
+    }
+
+    // ── Pedirle al agente una respuesta para este chat, ya ─────────────
+    if (peticion.tipo === 'sugerir') {
+      const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/agente-whatsapp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+        },
+        body: JSON.stringify({
+          generar: {
+            storeId: ajustes.store_id,
+            conversationId: peticion.conversationId,
+            contactId: peticion.contactId,
+            nombre: peticion.nombre,
+            telefono: peticion.telefono ?? null,
+          },
+        }),
+      });
+      const cuerpo = await r.json().catch(() => ({}));
+      if (!r.ok || cuerpo?.error) return responder({ error: cuerpo?.error ?? 'El agente no pudo responder' }, 502);
+      return responder({ ok: true });
     }
 
     return responder({ error: 'Petición desconocida' }, 400);
