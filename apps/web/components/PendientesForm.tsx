@@ -8,7 +8,7 @@ import { TIPOS_PRENDA } from '@/lib/data/agente';
 import { interpretarEntrada } from '@/lib/entrada-rapida';
 import { urlMediana } from '@/lib/fotos';
 import { firmarFotos, type Catalogos } from '@/lib/data/inventory';
-import { actualizarPrenda, crearMarca } from '@/lib/data/mutations';
+import { actualizarPrenda, crearMarca, enviarAPapelera, restaurarDePapelera } from '@/lib/data/mutations';
 import { createClient } from '@/lib/supabase/client';
 
 import { useToast, vibrar } from './Toast';
@@ -91,6 +91,8 @@ export function PendientesForm({
   const [calzadoAbierto, setCalzadoAbierto] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [ultima, setUltima] = useState<Pendiente | null>(null);
+  // Lo último que se hizo, para que "Deshacer" sepa si devolver datos o sacar de la papelera.
+  const [ultimaAccion, setUltimaAccion] = useState<'guardada' | 'borrada'>('guardada');
   const tipoRef = useRef<string | null>(null);
   const cargandoRef = useRef(false);
   const idsVistos = useRef<Set<string>>(new Set());
@@ -293,6 +295,7 @@ export function PendientesForm({
     // Optimista: pasa a la siguiente ya; si falla, vuelve.
     setCola((c) => c.slice(1));
     setUltima(prenda);
+    setUltimaAccion('guardada');
     setHechas((n) => n + 1);
     setFaltan((n) => (n === null ? n : Math.max(0, n - 1)));
     vibrar();
@@ -347,10 +350,41 @@ export function PendientesForm({
     }
   }
 
+  /** Manda la prenda a la papelera (se recupera desde Ajustes → Papelera o con Deshacer). */
+  async function borrar() {
+    if (!actual) return;
+    const prenda = actual;
+    setCola((c) => c.slice(1));
+    setUltima(prenda);
+    setUltimaAccion('borrada');
+    setFaltan((n) => (n === null ? n : Math.max(0, n - 1)));
+    vibrar();
+    const { error } = await enviarAPapelera(createClient(), prenda.id);
+    if (error) {
+      mostrar(`No se borró ${prenda.code}: ${error}`);
+      setCola((c) => [prenda, ...c]);
+      setFaltan((n) => (n === null ? n : n + 1));
+      setUltima(null);
+      return;
+    }
+    mostrar(`${prenda.code} enviada a la papelera`);
+  }
+
   async function deshacer() {
     if (!ultima) return;
     const prenda = ultima;
     setUltima(null);
+    if (ultimaAccion === 'borrada') {
+      const { error: errorPapelera } = await restaurarDePapelera(createClient(), prenda.id);
+      if (errorPapelera) {
+        mostrar(`No se pudo recuperar ${prenda.code}: ${errorPapelera}`);
+        return;
+      }
+      setCola((c) => [prenda, ...c]);
+      setFaltan((n) => (n === null ? n : n + 1));
+      mostrar(`${prenda.code} recuperada`);
+      return;
+    }
     const { error } = await actualizarPrenda(createClient(), prenda.id, {
       priceCents: prenda.priceCents,
       sizeId: prenda.sizeId,
@@ -522,9 +556,18 @@ export function PendientesForm({
         </div>
 
         <div className="mt-4 space-y-4 md:mt-0">
-          <p className="text-label text-muted">
-            {actual.code} · {actual.fotos.length} {actual.fotos.length === 1 ? 'foto' : 'fotos'}
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-label text-muted">
+              {actual.code} · {actual.fotos.length} {actual.fotos.length === 1 ? 'foto' : 'fotos'}
+            </p>
+            <button
+              type="button"
+              onClick={() => void borrar()}
+              className="tap rounded-full border border-status-sold/40 px-3 text-caption font-medium text-status-sold"
+            >
+              🗑 Borrar prenda
+            </button>
+          </div>
           {actual.aiDesc && <p className="-mt-2 text-caption text-muted">🤖 {actual.aiDesc}</p>}
 
           <div className="space-y-2 rounded-[--radius-card] border-2 border-accent/40 bg-accent-soft/40 p-3">
@@ -682,9 +725,14 @@ export function PendientesForm({
           >
             Guardar y siguiente
           </button>
-          <button type="button" onClick={saltar} className="tap w-full text-label text-muted">
-            Saltar esta prenda
-          </button>
+          <div className="flex gap-2">
+            <button type="button" onClick={saltar} className="tap flex-1 text-label text-muted">
+              Saltar esta prenda
+            </button>
+            <button type="button" onClick={() => void borrar()} className="tap flex-1 text-label text-status-sold">
+              🗑 Borrar prenda
+            </button>
+          </div>
         </div>
       </div>
     </div>
