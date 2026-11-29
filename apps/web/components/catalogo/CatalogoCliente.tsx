@@ -10,7 +10,7 @@ import {
   type Catalogo,
   type PrendaCatalogo,
 } from '@/lib/catalogo';
-import { compararTallas } from '@/lib/tallas';
+import { compararTallas, tallaVisible } from '@/lib/tallas';
 
 import { eventoPixel } from './PixelMeta';
 
@@ -83,12 +83,17 @@ const subtitulo = (p: PrendaCatalogo) =>
  * Catálogo para clientes.
  *
  * Una vitrina blanca y limpia: las prendas (con la foto de modelo primero)
- * son todo el color. Se recorre por tipo de prenda, se filtra por talla,
- * color y para quién, y cada prenda se pide por WhatsApp con su código ya
+ * son todo el color. Se recorre por tipo de prenda y por talla (las dos
+ * filas fijas de arriba), se filtra por color y para quién, y cada prenda se pide por WhatsApp con su código ya
  * escrito. Las guardadas con el corazón se pueden pedir todas juntas.
  */
 export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: string }) {
-  const { tienda, prendas } = catalogo;
+  const { tienda } = catalogo;
+  // XXL y 2XL son la misma talla; "One Size" se muestra como "Única".
+  const prendas = useMemo(
+    () => catalogo.prendas.map((p) => (p.talla ? { ...p, talla: tallaVisible(p.talla) } : p)),
+    [catalogo.prendas],
+  );
 
   const [tipo, setTipo] = useState<string | null>(null);
   const [talla, setTalla] = useState<string | null>(null);
@@ -168,18 +173,28 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
   }, [porCodigo]);
 
   // ── Opciones de los filtros: solo lo que de verdad hay ─────────────────
+  // Con una talla elegida, cada tipo cuenta solo las prendas de esa talla y
+  // los que no tienen ninguna se esconden: así nunca se llega a una lista vacía.
   const tipos = useMemo(() => {
     const cuenta = new Map<string, number>();
-    for (const p of prendas) if (p.tipo) cuenta.set(p.tipo, (cuenta.get(p.tipo) ?? 0) + 1);
-    return TIPOS.filter((t) => cuenta.has(t.tipo)).map((t) => ({ ...t, total: cuenta.get(t.tipo)! }));
-  }, [prendas]);
+    for (const p of prendas) {
+      if (p.tipo && (!talla || p.talla === talla)) cuenta.set(p.tipo, (cuenta.get(p.tipo) ?? 0) + 1);
+    }
+    return TIPOS.filter((t) => cuenta.has(t.tipo) || t.tipo === tipo).map((t) => ({
+      ...t,
+      total: cuenta.get(t.tipo) ?? 0,
+    }));
+  }, [prendas, talla, tipo]);
 
   const enTipo = useMemo(() => (tipo ? prendas.filter((p) => p.tipo === tipo) : prendas), [prendas, tipo]);
 
-  const tallas = useMemo(
-    () => [...new Set(enTipo.map((p) => p.talla).filter((t): t is string => !!t))].sort(compararTallas),
-    [enTipo],
-  );
+  /** Tallas del tipo elegido, de menor a mayor, con cuántas prendas hay de cada una. */
+  const tallas = useMemo(() => {
+    const cuenta = new Map<string, number>();
+    for (const p of enTipo) if (p.talla) cuenta.set(p.talla, (cuenta.get(p.talla) ?? 0) + 1);
+    if (talla && !cuenta.has(talla)) cuenta.set(talla, 0);
+    return [...cuenta.keys()].sort(compararTallas).map((t) => ({ talla: t, total: cuenta.get(t)! }));
+  }, [enTipo, talla]);
   const colores = useMemo(() => {
     const presentes = new Set(enTipo.map((p) => p.color).filter(Boolean));
     return COLORES.filter((c) => presentes.has(c.id));
@@ -221,8 +236,9 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
     return lista;
   }, [enTipo, talla, color, genero, marca, busqueda, orden, soloGuardadas, guardadas]);
 
-  const activos = [talla, color, genero, marca, busqueda].filter(Boolean).length;
-  const hayFiltros = activos > 0 || soloGuardadas;
+  // La talla tiene su propia fila arriba: el botón "Filtrar" cuenta lo demás.
+  const activos = [color, genero, marca, busqueda].filter(Boolean).length;
+  const hayFiltros = activos > 0 || soloGuardadas || Boolean(talla);
 
   function limpiar() {
     setTalla(null);
@@ -234,15 +250,71 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
     setVisibles(POR_PAGINA);
   }
 
+  /** Si ya se bajó por la lista, vuelve al comienzo de la lista (no al logo). */
+  function subirALaLista() {
+    const inicio = inicioLista.current?.offsetTop ?? 0;
+    if (window.scrollY > inicio) window.scrollTo({ top: inicio, behavior: 'smooth' });
+  }
+
   function elegirTipo(nuevo: string | null) {
     setTipo(nuevo);
-    // Una talla o un color que no existe en el tipo nuevo dejaría la lista vacía.
-    setTalla(null);
+    // Un color o una marca que no existe en el tipo nuevo dejaría la lista
+    // vacía. La talla se queda: solo se ven los tipos que la tienen.
     setColor(null);
     setMarca('');
     setVisibles(POR_PAGINA);
-    window.scrollTo({ top: inicioLista.current?.offsetTop ?? 0, behavior: 'smooth' });
+    subirALaLista();
   }
+
+  function elegirTalla(nueva: string | null) {
+    setTalla(nueva);
+    setVisibles(POR_PAGINA);
+    subirALaLista();
+  }
+
+  // ── Talla y tipo quedan en la dirección: se puede mandar por WhatsApp el
+  //    link de "solo talla L" (…/c/av-club?talla=L) o "solo poleras" ──────
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const pedidaTalla = url.searchParams.get('talla');
+    const pedidoTipo = url.searchParams.get('tipo')?.toLowerCase();
+    // Se lee después de pintar: la página se arma igual para todos.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (pedidaTalla && prendas.some((p) => p.talla === tallaVisible(pedidaTalla))) setTalla(tallaVisible(pedidaTalla));
+    if (pedidoTipo && prendas.some((p) => p.tipo === pedidoTipo)) setTipo(pedidoTipo);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // Solo al entrar: después manda lo que el cliente toque.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // La talla elegida queda a la vista en su fila (al llegar por link puede
+  // estar más a la derecha, fuera de la pantalla del celular).
+  const filaTallas = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const fila = filaTallas.current;
+    const chip = fila?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!fila || !chip) return;
+    const fuera =
+      chip.offsetLeft < fila.scrollLeft || chip.offsetLeft + chip.offsetWidth > fila.scrollLeft + fila.clientWidth;
+    if (fuera) {
+      fila.scrollTo({ left: Math.max(0, chip.offsetLeft - (fila.clientWidth - chip.offsetWidth) / 2), behavior: 'smooth' });
+    }
+  }, [talla]);
+
+  const primeraVez = useRef(true);
+  useEffect(() => {
+    // La primera pasada todavía no leyó la dirección: no la borra.
+    if (primeraVez.current) {
+      primeraVez.current = false;
+      return;
+    }
+    const url = new URL(window.location.href);
+    if (talla) url.searchParams.set('talla', talla);
+    else url.searchParams.delete('talla');
+    if (tipo) url.searchParams.set('tipo', tipo);
+    else url.searchParams.delete('tipo');
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  }, [talla, tipo]);
 
   const conReinicio =
     <T,>(fn: (v: T) => void) =>
@@ -301,8 +373,53 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
         </p>
       </div>
 
+      {/* Tipo de prenda y talla: las dos filas quedan fijas arriba al bajar */}
+      <div ref={inicioLista} />
+      <nav
+        aria-label="Tipo de prenda y talla"
+        className="sticky top-0 z-20 border-y border-line bg-bg/95 backdrop-blur"
+      >
+        <div className="sin-barra mx-auto flex max-w-6xl gap-6 overflow-x-auto px-4">
+          <Pestana activa={!tipo} onClick={() => elegirTipo(null)}>
+            Todo
+          </Pestana>
+          {tipos.map((t) => (
+            <Pestana key={t.tipo} activa={tipo === t.tipo} onClick={() => elegirTipo(tipo === t.tipo ? null : t.tipo)}>
+              {t.etiqueta}
+              <span className="ml-1 font-normal tabular-nums opacity-50">{t.total}</span>
+            </Pestana>
+          ))}
+        </div>
+        {tallas.length > 1 && (
+          <div className="border-t border-line">
+            <div
+              ref={filaTallas}
+              role="group"
+              aria-label="Talla"
+              className="sin-barra relative mx-auto flex max-w-6xl items-center gap-2 overflow-x-auto px-4 py-2.5"
+            >
+              <span className="cat-etiqueta shrink-0 pr-1 text-muted">Talla</span>
+              <ChipTalla activa={!talla} onClick={() => elegirTalla(null)}>
+                Todas
+              </ChipTalla>
+              {tallas.map((t) => (
+                // Sin la cantidad al lado: "30 4" se confundiría con otra talla.
+                <ChipTalla
+                  key={t.talla}
+                  activa={talla === t.talla}
+                  etiqueta={`Talla ${t.talla}: ${t.total} ${t.total === 1 ? 'prenda' : 'prendas'}`}
+                  onClick={() => elegirTalla(talla === t.talla ? null : t.talla)}
+                >
+                  {t.talla}
+                </ChipTalla>
+              ))}
+            </div>
+          </div>
+        )}
+      </nav>
+
       {mostrarNuevas && (
-        <section aria-label="Recién llegadas" className="mx-auto max-w-6xl pb-8">
+        <section aria-label="Recién llegadas" className="mx-auto max-w-6xl pb-4 pt-6">
           <div className="flex items-baseline justify-between px-4">
             <h2 className="cat-serif text-xl">Recién llegadas</h2>
             <span className="cat-etiqueta text-muted">Desliza →</span>
@@ -324,36 +441,18 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
         </section>
       )}
 
-      {/* Tipos de prenda: quedan fijos arriba al bajar */}
-      <div ref={inicioLista} />
-      <nav
-        aria-label="Tipo de prenda"
-        className="sticky top-0 z-20 border-y border-line bg-bg/95 backdrop-blur"
-      >
-        <div className="sin-barra mx-auto flex max-w-6xl gap-6 overflow-x-auto px-4">
-          <Pestana activa={!tipo} onClick={() => elegirTipo(null)}>
-            Todo
-          </Pestana>
-          {tipos.map((t) => (
-            <Pestana key={t.tipo} activa={tipo === t.tipo} onClick={() => elegirTipo(tipo === t.tipo ? null : t.tipo)}>
-              {t.etiqueta}
-              <span className="ml-1 font-normal tabular-nums opacity-50">{t.total}</span>
-            </Pestana>
-          ))}
-        </div>
-      </nav>
-
       <main className="mx-auto max-w-6xl px-4 pb-36 pt-4">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-caption text-muted" role="status">
+          <p className="min-w-0 text-caption text-muted" role="status">
             {filtradas.length} {filtradas.length === 1 ? 'prenda' : 'prendas'}
+            {talla && ` en talla ${talla}`}
             {hayFiltros && (
               <button type="button" onClick={limpiar} className="ml-2 underline underline-offset-2">
                 Quitar filtros
               </button>
             )}
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <button
               type="button"
               onClick={() => conReinicio(setOrden)(orden === 'nuevas' ? 'menor' : orden === 'menor' ? 'mayor' : 'nuevas')}
@@ -385,16 +484,6 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
               aria-label="Buscar en el catálogo"
               className="w-full border-b border-line bg-transparent py-2 text-label outline-none placeholder:text-muted focus:border-ink"
             />
-
-            {tallas.length > 1 && (
-              <Grupo titulo="Talla">
-                {tallas.map((t) => (
-                  <Opcion key={t} activa={talla === t} onClick={() => conReinicio(setTalla)(talla === t ? null : t)}>
-                    {t}
-                  </Opcion>
-                ))}
-              </Grupo>
-            )}
 
             {colores.length > 1 && (
               <Grupo titulo="Color">
@@ -625,6 +714,33 @@ function Pestana({
       onClick={onClick}
       className={`cat-etiqueta -mb-px shrink-0 whitespace-nowrap border-b-2 py-3.5 transition-colors ${
         activa ? 'border-ink text-ink' : 'border-transparent text-muted'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ChipTalla({
+  activa,
+  etiqueta,
+  onClick,
+  children,
+}: {
+  activa: boolean;
+  etiqueta?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={activa}
+      aria-label={etiqueta}
+      title={etiqueta}
+      onClick={onClick}
+      className={`cat-etiqueta min-w-11 shrink-0 whitespace-nowrap rounded-full border px-3.5 py-2 text-center transition-colors ${
+        activa ? 'border-ink bg-ink text-bg' : 'border-line bg-bg text-ink'
       }`}
     >
       {children}
