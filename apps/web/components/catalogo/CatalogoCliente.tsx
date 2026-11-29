@@ -87,7 +87,16 @@ const subtitulo = (p: PrendaCatalogo) =>
  * filas fijas de arriba), se filtra por color y para quién, y cada prenda se pide por WhatsApp con su código ya
  * escrito. Las guardadas con el corazón se pueden pedir todas juntas.
  */
-export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: string }) {
+export function CatalogoCliente({
+  catalogo,
+  slug,
+  promo = null,
+}: {
+  catalogo: Catalogo;
+  slug: string;
+  /** Promo vigente de envío gratis ("Envío gratis llevando 2 prendas o más · …"), o null. */
+  promo?: string | null;
+}) {
   const { tienda } = catalogo;
   // XXL y 2XL son la misma talla; "One Size" se muestra como "Única".
   const prendas = useMemo(
@@ -371,6 +380,18 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
         <p className="cat-etiqueta mt-2.5 text-muted">
           {prendas.length} {prendas.length === 1 ? 'pieza disponible' : 'piezas disponibles'} hoy
         </p>
+        {promo && (
+          // "Envío gratis llevando 2 prendas o más · hasta el domingo 6 de diciembre":
+          // arriba la promo, abajo hasta cuándo.
+          <p className="mx-auto mt-5 inline-block max-w-full rounded-2xl bg-ink px-5 py-3 text-bg">
+            <span className="cat-etiqueta block">🚚 {promo.split(' · ')[0]}</span>
+            {promo.split(' · ')[1] && (
+              <span className="mt-0.5 block text-caption opacity-75">
+                {promo.split(' · ')[1]!.replace(/^./, (l) => l.toUpperCase())}
+              </span>
+            )}
+          </p>
+        )}
       </div>
 
       {/* Tipo de prenda y talla: las dos filas quedan fijas arriba al bajar */}
@@ -610,6 +631,11 @@ export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: 
       {/* Guardadas: pedirlas todas juntas */}
       {guardadasVivas.length > 0 && !abierta && (
         <div className="cat-sube fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
+          {promo && (
+            <p className="cat-etiqueta mx-auto mb-2 max-w-6xl text-center text-[0.6875rem]">
+              🚚 {guardadasVivas.length >= 2 ? 'Tu envío es gratis' : 'Agrega 1 más y tu envío es gratis'}
+            </p>
+          )}
           <div className="mx-auto flex max-w-6xl items-center gap-3">
             <button
               type="button"
