@@ -343,7 +343,7 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
         </div>
 
         <div>
-          <span className="text-label">Cantidad de paquetes</span>
+          <span className="block text-label">Cantidad de paquetes</span>
           <p className="mt-1 text-label">1 paquete</p>
           <p className="mt-1.5 text-caption text-muted">
             Todo tu pedido se envía en un solo paquete, sin importar cuántas prendas compres.
