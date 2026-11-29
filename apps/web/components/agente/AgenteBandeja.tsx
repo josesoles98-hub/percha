@@ -399,10 +399,10 @@ function Tarjeta({
                           <img
                             src={p.foto}
                             alt=""
-                            className="size-12 shrink-0 rounded-md object-cover"
+                            className="h-20 w-[3.75rem] shrink-0 rounded-md bg-surface object-contain"
                           />
                         ) : (
-                          <span className="size-12 shrink-0 rounded-md bg-surface" />
+                          <span className="h-20 w-[3.75rem] shrink-0 rounded-md bg-surface" />
                         )}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">

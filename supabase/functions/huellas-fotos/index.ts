@@ -20,13 +20,20 @@ const EN_PARALELO = 6;
 const BUCKET = 'item-photos';
 
 /**
+ * Foto ENTERA achicada a 320 px de lado mayor. Ojo: con solo `width`, Supabase
+ * recortaba una tira de 256 px del centro (256×1280) y la miniatura salía con
+ * zoom; con `contain` y ambos lados se ve la prenda completa.
+ */
+const MINIATURA = { width: 320, height: 320, resize: 'contain', quality: 70, format: 'origin' } as const;
+
+/**
  * Baja una MINIATURA de la foto: decodificar la foto entera tarda ~0,5 s de
  * CPU y una Función Edge tiene 2 s por llamada; la miniatura, milisegundos.
  */
 async function bajar(ruta: string): Promise<Uint8Array | null> {
   const { data } = await supabase.storage
     .from(BUCKET)
-    .download(ruta, { transform: { width: 256, quality: 70, format: 'origin' } });
+    .download(ruta, { transform: MINIATURA });
   return data ? new Uint8Array(await data.arrayBuffer()) : null;
 }
 
@@ -77,7 +84,7 @@ Deno.serve(async (req) => {
         // La miniatura también se guarda: el buscador del agente la muestra (~15 KB vs ~250 KB).
         let mini = f.mini_path;
         if (!mini) {
-          const ruta = f.storage_path.replace(/(\.[a-z0-9]+)?$/i, ".mini.jpg");
+          const ruta = f.storage_path.replace(/(\.[a-z0-9]+)?$/i, ".mini2.jpg");
           const { error: e } = await supabase.storage
             .from(BUCKET)
             .upload(ruta, bytes, { contentType: 'image/jpeg', upsert: true });

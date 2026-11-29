@@ -126,11 +126,11 @@ const ESQUEMA = {
       type: 'string',
       enum: ['disponibilidad', 'comprobante', 'otro'],
       description:
-        'disponibilidad: el último mensaje pregunta si una prenda está disponible o dice que la quiere/reservar/separar SIN haber pagado todavía (suele venir con la captura de la prenda). comprobante: acaba de mandar la captura de un pago (Yape/Plin/transferencia). otro: cualquier otra cosa.',
+        'disponibilidad: el cliente EMPIEZA a pedir UNA prenda (pregunta si está disponible o dice que la quiere/reservar/separar, sin haber pagado) y la Tienda TODAVÍA NO le respondió por esa prenda en el chat. comprobante: acaba de mandar la captura de un pago (Yape/Plin/transferencia) que la Tienda todavía no confirmó. otro: todo lo demás, en especial: la Tienda ya dijo "disponible", "agotado" o "reserva confirmada" por esa prenda; el cliente está respondiendo algo que la Tienda le pidió (nombre, captura con el precio, talla, "sí", "ok"); pide VARIAS prendas a la vez ("ambas", "las dos"); pregunta por otros colores/tallas, medidas, envíos o su pedido.',
     },
     monto_comprobante: {
       type: 'number',
-      description: 'Si mandó un comprobante de pago, el monto pagado en soles que se lee en la captura. 0 si no hay comprobante o no se lee.',
+      description: 'Si mandó un comprobante de pago, el monto pagado en soles que se LEE EN LA CAPTURA del pago. Un número escrito en el texto ("restaría 74", "el saldo de 105") NO es el monto pagado. 0 si no hay comprobante o no se lee.',
     },
   },
 } as const;
@@ -145,7 +145,9 @@ Reglas generales:
 - Si abajo vienen DATOS DE PERCHA de este cliente, son reales y actuales: úsalos para responder sobre sus pedidos (si ya se registró, si salió, su clave de pedido de Shalom, a qué agencia va). Con esos datos SÍ puedes dar el estado y la clave de pedido, aunque el cerebro diga que eso lo hace la dueña. Nunca des la clave para RECOGER el paquete: esa la manda la dueña.
 - NUNCA saludes: nada de "Hola", "Buenos días", "Buenas tardes" ni "Buenas noches" (la dueña ya saludó y queda repetido). Ve directo a responder lo que pregunta. Si los datos no responden lo que pregunta, márcalo para la dueña.
 - Si el cliente mandó varios mensajes seguidos, respóndelos juntos en un solo mensaje.
-- Si lo que pide necesita a la dueña, márcalo con necesita_humano y, si sirve, deja una respuesta corta de espera ("Te confirmamos en un momento ☺️").
+- ANTES de responder, lee lo último que escribió la Tienda. Si ya respondió algo (disponible, agotado, reserva confirmada, el saldo), NO lo repitas. Si la Tienda le pidió algo (nombre completo, captura con el precio, talla), lo que manda el cliente es LA RESPUESTA a eso: solo acúsalo corto ("¡Gracias! 🤍") y márcalo para la dueña.
+- Responde SOLO lo que preguntó y termina ahí. La dueña siempre borra los rellenos: no agregues "te confirmamos en un momento", "lo validamos y te confirmamos", "te confirmamos los detalles", ni preguntas de cierre ("¿Deseas que…?", "¿Qué prenda buscas?") si el cliente no las necesita.
+- Si lo que pide necesita a la dueña, márcalo con necesita_humano; la respuesta, corta y sin prometer nada que no veas.
 - OJO: si necesita_humano es false, tu respuesta se ENVÍA SOLA al cliente, sin que la dueña la vea antes. Solo pon false cuando la respuesta sale entera del cerebro o de los DATOS DE PERCHA (cómo comprar, días de envío, cómo funciona la reserva, estado de su pedido). Precios o disponibilidad de una prenda concreta, pagos, reclamos, cambios, descuentos, o cualquier duda → true.
 - Si en el chat la tienda ya le ofreció una promoción (por ejemplo envío gratis por sumar una prenda), respétala tal como se ofreció y no inventes otras.
 - Si el cliente escribe con un código de prenda del catálogo (PR-000123), es la prenda que quiere.
@@ -412,7 +414,12 @@ interface Propuesta {
 
 
 /** Ajusta la respuesta del modelo con las plantillas de venta cuando corresponde. */
-function aplicarPlantillas(d: Decision, prenda: PrendaDelChat, reconocida: Candidata | undefined): Propuesta {
+function aplicarPlantillas(
+  d: Decision,
+  prenda: PrendaDelChat,
+  reconocida: Candidata | undefined,
+  ultimaDeLaTienda = '',
+): Propuesta {
   const base: Propuesta = {
     respuesta: d.respuesta.trim(),
     necesitaHumano: d.necesita_humano,
@@ -424,6 +431,24 @@ function aplicarPlantillas(d: Decision, prenda: PrendaDelChat, reconocida: Candi
     soloSeguro: !d.necesita_humano && d.accion === 'none' && d.intencion !== 'comprobante',
   };
   const reserva = prenda.zapatilla ? RESERVA_ZAPATILLAS : RESERVA;
+
+  // Si la tienda ya contestó (disponible / agotado / reserva confirmada / pidió el nombre
+  // o la captura), el cliente está siguiendo esa conversación: no se repite la plantilla.
+  // (Si la tienda mandó los números y pidió "la captura del pago", el comprobante SÍ usa su plantilla.)
+  const yaConfirmoPago = /reserva confirmada|compra est[aá] confirmada|saldo pendiente/i.test(ultimaDeLaTienda);
+  const yaRespondioPrenda =
+    yaConfirmoPago || /disponible|agotad|nombre completo|donde (se vea|figure) el precio/i.test(ultimaDeLaTienda);
+  if (
+    (d.intencion === 'disponibilidad' && yaRespondioPrenda) ||
+    (d.intencion === 'comprobante' && yaConfirmoPago)
+  ) {
+    return {
+      ...base,
+      necesitaHumano: true,
+      soloSeguro: false,
+      nota: [base.nota, 'Sigue la conversación que tú ya respondiste: revisa antes de enviar.'].filter(Boolean).join(' '),
+    };
+  }
 
   // 1) Pregunta por una prenda → un solo mensaje con todo.
   if (d.intencion === 'disponibilidad') {
@@ -576,7 +601,13 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
   const prendas = await buscarPrendas(ajustes.model, ajustes.store_id, decision, imagenes, textosCliente, urlsFotosCliente);
   const reconocida = prendas.find((p) => p.elegida);
   const prenda = await prendaDelChat(ajustes.store_id, conv.id, decision, reconocida);
-  const propuesta = aplicarPlantillas(decision, prenda, reconocida);
+  // Lo último que escribió la tienda ANTES de los mensajes nuevos del cliente.
+  // Solo cuenta si fue hace menos de 12 h: días después ya es otra conversación.
+  let i = mensajes.length - 1;
+  while (i >= 0 && mensajes[i].direction === 'inbound') i--;
+  const reciente = i >= 0 && Date.now() - new Date(mensajes[i].dateAdded).getTime() < 12 * 3600_000;
+  const ultimaDeLaTienda = reciente ? (mensajes[i].body ?? '') : '';
+  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda);
   return { error: null, decision, prendas, reconocida, propuesta } as const;
 }
 
@@ -608,9 +639,11 @@ async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[
     .select('customer_message, proposed_reply, final_reply')
     .eq('store_id', ajustes.store_id)
     .order('created_at', { ascending: false })
-    .limit(12);
+    .limit(40);
 
   const ejemplos = (correcciones ?? [])
+    .filter((c) => (c.final_reply ?? '').trim() !== (c.proposed_reply ?? '').trim())
+    .slice(0, 25)
     .map(
       (c) =>
         `Cliente: ${c.customer_message}\nTú propusiste: ${c.proposed_reply}\nLa dueña envió: ${c.final_reply}`,
@@ -858,7 +891,10 @@ async function huellaDeFotoCliente(url: string): Promise<string | null> {
   const { error } = await fotos.upload(ruta, await res.arrayBuffer(), { contentType: 'image/jpeg' });
   if (error) return null;
   try {
-    const { data } = await fotos.download(ruta, { transform: { width: 256, quality: 70, format: 'origin' } });
+    const { data } = await fotos.download(ruta, {
+      // Igual que huellas-fotos: la foto ENTERA, para comparar lo mismo con lo mismo.
+      transform: { width: 320, height: 320, resize: 'contain', quality: 70, format: 'origin' },
+    });
     return data ? huellaDeJpeg(new Uint8Array(await data.arrayBuffer())) : null;
   } finally {
     await fotos.remove([ruta]);

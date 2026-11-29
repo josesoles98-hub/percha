@@ -126,10 +126,10 @@ export function BuscadorPrendas({
                     src={p.foto}
                     alt={p.ai_desc ?? p.code}
                     loading="lazy"
-                    className="aspect-square w-full object-cover"
+                    className="aspect-[3/4] w-full bg-surface object-contain"
                   />
                 ) : (
-                  <span className="block aspect-square w-full bg-surface" />
+                  <span className="block aspect-[3/4] w-full bg-surface" />
                 )}
                 <span className="block truncate px-1.5 pt-1 text-caption font-medium">
                   {ESTADO[p.effective_status] ?? ""} {p.code.replace("PR-", "")}
