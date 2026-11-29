@@ -51,6 +51,8 @@ export interface Conversacion {
   lastMessageDate: number;
   lastMessageDirection?: string;
   lastMessageType?: string;
+  lastMessageBody?: string;
+  unreadCount?: number;
 }
 
 export interface Mensaje {
@@ -77,6 +79,30 @@ export async function chatsEsperandoRespuesta(locationId: string, limite = 20) {
     version: '2021-04-15',
   });
   return data.conversations ?? [];
+}
+
+/** Chats de WhatsApp más recientes (respondidos o no), para la pantalla Chats. */
+export async function chatsRecientes(locationId: string, limite = 50) {
+  const q = new URLSearchParams({
+    locationId,
+    lastMessageType: 'TYPE_WHATSAPP',
+    sortBy: 'last_message_date',
+    sort: 'desc',
+    limit: String(limite),
+  });
+  const data = await hl<{ conversations: Conversacion[] }>(`/conversations/search?${q}`, {
+    version: '2021-04-15',
+  });
+  return data.conversations ?? [];
+}
+
+/** Deja el chat como leído en HighLevel. */
+export async function marcarLeido(conversationId: string) {
+  return hl(`/conversations/${conversationId}`, {
+    method: 'PUT',
+    version: '2021-04-15',
+    body: { unreadCount: 0 },
+  });
 }
 
 /** Últimos mensajes de WhatsApp de un chat, del más viejo al más nuevo. */

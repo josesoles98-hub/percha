@@ -1,0 +1,115 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+/**
+ * Pantalla "Chats" (atajo con el ícono $): WhatsApp liviano a través de la
+ * Función Edge `chats`, que es la que habla con HighLevel.
+ */
+
+export interface ChatResumen {
+  id: string;
+  contactId: string;
+  nombre: string;
+  telefono: string | null;
+  ultimo: string;
+  fecha: number;
+  /** El último mensaje lo escribió el cliente: espera respuesta. */
+  deCliente: boolean;
+  sinLeer: number;
+  /** El agente ya dejó una respuesta lista para este chat. */
+  borrador: boolean;
+}
+
+export interface MensajeDeChat {
+  id: string;
+  de: 'cliente' | 'tienda';
+  texto: string;
+  adjuntos: string[];
+  fecha: string;
+  /** Recién enviado desde aquí, aún no confirmado por HighLevel. */
+  enviando?: boolean;
+}
+
+export interface BorradorDeChat {
+  id: string;
+  texto: string;
+  nota: string | null;
+}
+
+async function llamar<T>(supabase: SupabaseClient, body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('chats', { body });
+  if (error) {
+    const contexto = (error as { context?: Response }).context;
+    let mensaje = 'Sin conexión. Reintentando…';
+    try {
+      const cuerpo = contexto ? await contexto.json() : null;
+      if (cuerpo?.error) mensaje = cuerpo.error as string;
+    } catch {
+      // sin cuerpo legible
+    }
+    throw new Error(mensaje);
+  }
+  if (data?.error) throw new Error(data.error as string);
+  return data as T;
+}
+
+export function listarChats(supabase: SupabaseClient) {
+  return llamar<{ chats: ChatResumen[] }>(supabase, { tipo: 'lista' }).then((r) => r.chats);
+}
+
+export function mensajesDeChat(supabase: SupabaseClient, conversationId: string) {
+  return llamar<{ mensajes: MensajeDeChat[]; borrador: BorradorDeChat | null }>(supabase, {
+    tipo: 'mensajes',
+    conversationId,
+  });
+}
+
+export function enviarMensaje(
+  supabase: SupabaseClient,
+  chat: { id: string; contactId: string },
+  texto: string,
+) {
+  return llamar<{ ok: true }>(supabase, {
+    tipo: 'enviar',
+    conversationId: chat.id,
+    contactId: chat.contactId,
+    texto,
+  });
+}
+
+const MEDIOS_PAGO = 'Yape: Jose Soles 977815875\nPlin: Alexandra Aviles 938268470';
+
+/** Respuestas de un toque, con las palabras que usa la dueña. */
+export const RESPUESTAS_RAPIDAS: Array<{ etiqueta: string; texto: string }> = [
+  { etiqueta: '✅ Disponible', texto: 'Aún disponible ✅ ¿Deseas reservar o pago completo?' },
+  { etiqueta: '😥 Agotado', texto: 'Agotado 😥' },
+  {
+    etiqueta: '🟡 Reservar S/10',
+    texto: [
+      'Aún disponible ✅ Para separar tu prenda yapea *S/10* a:',
+      '',
+      MEDIOS_PAGO,
+      '',
+      '📸 Envíanos la captura del pago y la captura de tu prenda donde se vea el precio.',
+      '',
+      '⏱️ Tienes 5 minutos para enviar el pago; si no, la prenda pasa al siguiente interesado. Luego tienes 5 días para completar el pago total.',
+    ].join('\n'),
+  },
+  {
+    etiqueta: '💵 Pago completo',
+    texto: ['Aún disponible ✅ Puedes pagarla completa 👇', '', MEDIOS_PAGO, '', 'Envíanos la captura del comprobante y te la confirmamos ✨'].join('\n'),
+  },
+  { etiqueta: '💳 Números', texto: MEDIOS_PAGO },
+  { etiqueta: '🎉 Reserva confirmada', texto: '¡Reserva confirmada! ✅\nEnvíanos tu nombre completo para registrar tu reserva ✨' },
+  { etiqueta: '🙌 Pago recibido', texto: '¡Gracias por tu pago! ✅ Tu compra está confirmada.' },
+  {
+    etiqueta: '📦 Formulario envío',
+    texto: [
+      '📦 Para programar tu envío, completa este formulario con tus datos:',
+      '🔗 https://tienda-app-omega.vercel.app/registrar/dc922a00-e298-4314-8c37-70233f6f1893',
+      '🎥 ¿Necesitas ayuda? Aquí tienes el tutorial paso a paso:',
+      'https://drive.google.com/file/d/1J4pLyM_-Rdg20Ay2iBGtnUQcbpOpiugF/view?usp=drive_link',
+      'Importante: Completa todos los datos correctamente para evitar retrasos en tu envío. ✨',
+    ].join('\n'),
+  },
+  { etiqueta: '🚚 Días de envío', texto: 'Enviamos todos los martes y sábados por Shalom 📦' },
+];
