@@ -128,7 +128,7 @@ const ESQUEMA = {
       type: 'string',
       enum: ['disponibilidad', 'comprobante', 'otro'],
       description:
-        'disponibilidad: el cliente EMPIEZA a pedir UNA prenda (pregunta si está disponible o dice que la quiere/reservar/separar, sin haber pagado) y la Tienda TODAVÍA NO le respondió por esa prenda en el chat. comprobante: acaba de mandar la captura de un pago (Yape/Plin/transferencia) que la Tienda todavía no confirmó. otro: todo lo demás, en especial: la Tienda ya dijo "disponible", "agotado" o "reserva confirmada" por esa prenda; el cliente está respondiendo algo que la Tienda le pidió (nombre, captura con el precio, talla, "sí", "ok"); pide VARIAS prendas a la vez ("ambas", "las dos"); pregunta por otros colores/tallas, medidas, envíos o su pedido.',
+        'disponibilidad: el cliente EMPIEZA a pedir UNA prenda CONCRETA (de una foto, captura o código: pregunta si está disponible o dice que la quiere/reservar/separar, sin haber pagado) y la Tienda TODAVÍA NO le respondió por esa prenda en el chat. Preguntar qué hay o si hay MÁS prendas en una talla ("¿tienes polos en 3XL?", "¿qué tienes en L?") o pedir el catálogo NO es disponibilidad: es otro (y se le manda el link del catálogo de su talla). comprobante: acaba de mandar la captura de un pago (Yape/Plin/transferencia) que la Tienda todavía no confirmó. otro: todo lo demás, en especial: la Tienda ya dijo "disponible", "agotado" o "reserva confirmada" por esa prenda; el cliente está respondiendo algo que la Tienda le pidió (nombre, captura con el precio, talla, "sí", "ok"); pide VARIAS prendas a la vez ("ambas", "las dos"); pregunta por otros colores/tallas, medidas, envíos o su pedido.',
     },
     monto_comprobante: {
       type: 'number',
@@ -438,6 +438,61 @@ async function linkCatalogo(storeId: string): Promise<string | null> {
   return link;
 }
 
+/**
+ * Promo del catálogo aprobada por la dueña el 29/11/2026: envío gratis desde 2 prendas
+ * del catálogo en un mismo pedido. Va en todo mensaje que lleve el link del catálogo
+ * y se apaga sola después de `hasta` (fecha de Lima).
+ */
+const PROMO_CATALOGO = {
+  hasta: '2026-12-06',
+  linea: '🚚 Si compras 2 prendas o más desde el catálogo, ¡el envío es GRATIS! (hasta el domingo 6 de diciembre)',
+};
+
+/** Deja bien el link del catálogo (a veces llega "&amp;") y le suma la promo vigente. */
+function conPromoDelCatalogo(respuesta: string, catalogo: string | null): string {
+  const limpia = respuesta.replace(/&amp;/g, '&');
+  if (!catalogo || !limpia.includes(catalogo)) return limpia;
+  const hoyLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' }); // AAAA-MM-DD
+  if (hoyLima > PROMO_CATALOGO.hasta || /gratis/i.test(limpia)) return limpia;
+  const lineas = limpia.split('\n');
+  const i = lineas.findIndex((l) => l.includes(catalogo));
+  lineas.splice(i, 0, PROMO_CATALOGO.linea);
+  return lineas.join('\n');
+}
+
+let tallasCache: { storeId: string; hasta: number; texto: string | null } | null = null;
+/**
+ * Tallas que hay HOY en el catálogo y cuántas prendas de cada una ("S: 21, M: 24…").
+ * Se arma con la misma función que ve el cliente, así el agente nunca manda el
+ * link de una talla que no tiene prendas. Se recuerda 5 minutos.
+ */
+async function tallasDelCatalogo(storeId: string): Promise<string | null> {
+  if (tallasCache?.storeId === storeId && tallasCache.hasta > Date.now()) return tallasCache.texto;
+  let texto: string | null = null;
+  try {
+    const { data } = await supabase.from('stores').select('catalog_enabled, catalog_slug').eq('id', storeId).maybeSingle();
+    if (data?.catalog_enabled && data.catalog_slug) {
+      const r = await fetch(
+        `${Deno.env.get('SUPABASE_URL')}/functions/v1/catalogo-publico?tienda=${encodeURIComponent(data.catalog_slug)}`,
+      );
+      if (r.ok) {
+        const { prendas } = (await r.json()) as { prendas: Array<{ talla: string | null }> };
+        const cuenta = new Map<string, number>();
+        for (const p of prendas) {
+          if (!p.talla) continue;
+          const t = tallaParaCliente(p.talla);
+          cuenta.set(t, (cuenta.get(t) ?? 0) + 1);
+        }
+        texto = [...cuenta].map(([t, n]) => `${t}: ${n}`).join(', ') || null;
+      }
+    }
+  } catch {
+    texto = null;
+  }
+  tallasCache = { storeId, hasta: Date.now() + 5 * 60_000, texto };
+  return texto;
+}
+
 /** Ajusta la respuesta del modelo con las plantillas de venta cuando corresponde. */
 function aplicarPlantillas(
   d: Decision,
@@ -652,6 +707,7 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
   const ultimaDeLaTienda = reciente ? (mensajes[i].body ?? '') : '';
   const catalogo = await linkCatalogo(ajustes.store_id);
   const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '), catalogo);
+  propuesta.respuesta = conPromoDelCatalogo(propuesta.respuesta, catalogo);
   return { error: null, decision, prendas, reconocida, propuesta } as const;
 }
 
@@ -695,9 +751,13 @@ async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[
     .join('\n\n');
 
   const nombre = conv.fullName || conv.contactName || 'sin nombre';
+  const tallas = await tallasDelCatalogo(ajustes.store_id);
   const texto = [
     `Ahora en Perú es ${horaLima()}.`,
     `Cliente: ${nombre}.`,
+    tallas
+      ? `TALLAS EN EL CATÁLOGO AHORA (talla: cuántas prendas): ${tallas}. Una talla que no está en esta lista NO tiene prendas en el catálogo.`
+      : '',
     '',
     datosPercha
       ? `DATOS DE PERCHA DE ESTE CLIENTE (reales):\n${datosPercha}\n`
