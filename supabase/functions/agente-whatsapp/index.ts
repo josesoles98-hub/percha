@@ -50,6 +50,8 @@ const SILENCIO_MS = 20_000;
 const VENTANA_MS = 23 * 60 * 60 * 1000;
 /** Tope por vuelta: acota el tiempo de la función y el gasto. */
 const MAX_CHATS_POR_VUELTA = 6;
+/** Dirección pública de Percha (para el link del catálogo). */
+const APP_URL = (Deno.env.get('PERCHA_URL') ?? 'https://tienda-app-omega.vercel.app').replace(/\/$/, '');
 /** Cuántos chats con el último mensaje del cliente se miran en cada vuelta (antes 20: en días
  * con mucho movimiento los más viejos nunca se revisaban). */
 const CHATS_A_MIRAR = 60;
@@ -158,10 +160,14 @@ CEREBRO DE LA TIENDA:
 
 // ── Utilidades ─────────────────────────────────────────────────────────
 
+/** "domingo, 29 de noviembre de 2026, 15:40": con la fecha, para que las promos con fecha de fin se apaguen solas. */
 function horaLima(fecha = new Date()) {
   return fecha.toLocaleString('es-PE', {
     timeZone: 'America/Lima',
     weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -413,6 +419,25 @@ interface Propuesta {
 }
 
 
+/** "XXL" → "2XL", "One Size" → "única": como se ve en el catálogo. */
+function tallaParaCliente(label: string): string {
+  const t = label.trim().toUpperCase().replace(/\s+/g, '');
+  const equis = t.match(/^(X{2,})L$/);
+  if (equis?.[1]) return `${equis[1].length}XL`;
+  if (['ONESIZE', 'UNICA', 'ÚNICA', 'TALLAUNICA', 'TALLAÚNICA', 'OS'].includes(t)) return 'única';
+  return label.trim().toUpperCase();
+}
+
+const catalogos = new Map<string, string | null>();
+/** Link del catálogo público de la tienda, o null si lo tiene apagado. */
+async function linkCatalogo(storeId: string): Promise<string | null> {
+  if (catalogos.has(storeId)) return catalogos.get(storeId)!;
+  const { data } = await supabase.from('stores').select('catalog_enabled, catalog_slug').eq('id', storeId).maybeSingle();
+  const link = data?.catalog_enabled && data.catalog_slug ? `${APP_URL}/c/${data.catalog_slug}` : null;
+  catalogos.set(storeId, link);
+  return link;
+}
+
 /** Ajusta la respuesta del modelo con las plantillas de venta cuando corresponde. */
 function aplicarPlantillas(
   d: Decision,
@@ -421,6 +446,8 @@ function aplicarPlantillas(
   ultimaDeLaTienda = '',
   /** Lo que escribió el cliente en los últimos mensajes (para saber si ya dijo reservar o pago completo). */
   textosCliente = '',
+  /** Link del catálogo de la tienda, si lo tiene prendido (para ofrecer otras prendas si la pedida ya no está). */
+  catalogo: string | null = null,
 ): Propuesta {
   const base: Propuesta = {
     respuesta: d.respuesta.trim(),
@@ -457,6 +484,22 @@ function aplicarPlantillas(
   //    si ya lo dijo (reservar / pago completo), van los números para eso.
   if (d.intencion === 'disponibilidad') {
     const vendida = reconocida && reconocida.effective_status !== 'available';
+    // Ya no está → "Agotado" y, para no perder la venta, el catálogo de su talla.
+    // Nunca sale solo: la dueña confirma que de verdad ya no está.
+    if (reconocida && vendida) {
+      const talla = reconocida.size_label ? tallaParaCliente(reconocida.size_label) : '';
+      const link = catalogo ? `${catalogo}${talla ? `?talla=${encodeURIComponent(talla)}` : ''}` : null;
+      return {
+        ...base,
+        respuesta: link
+          ? [`Agotado 😥 Pero mira lo que tenemos${talla ? ` en talla ${talla}` : ''} 👇`, link, '¿Alguna te gusta?'].join('\n')
+          : 'Agotado 😥',
+        necesitaHumano: true,
+        nota: `⚠️ En Percha ${reconocida.code} figura como ${reconocida.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}. Si de verdad sigue libre, cambia el mensaje por "Aún disponible ✅ ¿Deseas reservar o pago completo?".`,
+        accion: 'none',
+        soloSeguro: false,
+      };
+    }
     const quiere = /pago\s+complet|pagar(la|lo)?\s+(todo|complet)|pag(o|ar)\s+total|cancelar(la|lo)?\s+todo/i.test(textosCliente)
       ? 'completo'
       : /reserv|separ/i.test(textosCliente)
@@ -489,9 +532,7 @@ function aplicarPlantillas(
       nota: [
         !reconocida
           ? 'No reconocí la prenda: confirma que sigue disponible antes de enviar.'
-          : vendida
-            ? `⚠️ En Percha ${reconocida.code} figura como ${reconocida.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}: si ya no está, cambia el mensaje por "Agotado 😥".`
-            : 'Confirma que la prenda sigue disponible antes de enviar.',
+          : 'Confirma que la prenda sigue disponible antes de enviar.',
         quiere === 'completo' && !prenda.precio ? 'No se vio el precio: agrégalo o pide la captura con el precio.' : '',
       ]
         .filter(Boolean)
@@ -609,7 +650,8 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
   while (i >= 0 && mensajes[i].direction === 'inbound') i--;
   const reciente = i >= 0 && Date.now() - new Date(mensajes[i].dateAdded).getTime() < 12 * 3600_000;
   const ultimaDeLaTienda = reciente ? (mensajes[i].body ?? '') : '';
-  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '));
+  const catalogo = await linkCatalogo(ajustes.store_id);
+  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '), catalogo);
   return { error: null, decision, prendas, reconocida, propuesta } as const;
 }
 
