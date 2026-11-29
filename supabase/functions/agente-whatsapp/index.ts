@@ -419,6 +419,8 @@ function aplicarPlantillas(
   prenda: PrendaDelChat,
   reconocida: Candidata | undefined,
   ultimaDeLaTienda = '',
+  /** Lo que escribió el cliente en los últimos mensajes (para saber si ya dijo reservar o pago completo). */
+  textosCliente = '',
 ): Propuesta {
   const base: Propuesta = {
     respuesta: d.respuesta.trim(),
@@ -450,52 +452,52 @@ function aplicarPlantillas(
     };
   }
 
-  // 1) Pregunta por una prenda → un solo mensaje con todo.
+  // 1) Pregunta por una prenda → como lo escribe la dueña:
+  //    "Aún disponible ✅" y, si el cliente aún no dijo cómo quiere pagar, se le pregunta;
+  //    si ya lo dijo (reservar / pago completo), van los números para eso.
   if (d.intencion === 'disponibilidad') {
     const vendida = reconocida && reconocida.effective_status !== 'available';
-    // No reconoció la prenda: mismos datos de pago, pero sin prometer que está disponible
-    // (es lo que hacía el mensaje fijo de HighLevel). Sale solo; la dueña revisa al llegar el pago.
-    if (!reconocida) {
-      return {
-        ...base,
-        respuesta: [
-          `Para separar tu prenda yapea *${soles(reserva)}*${prenda.precio ? ` o llévatela pagando *${soles(prenda.precio)}*` : ''} a:`,
-          '',
-          MEDIOS_PAGO,
-          '',
-          '📸 Envíanos la captura del pago y la captura de tu prenda donde se vea el precio.',
-          '',
-          `⏱️ Tienes 5 minutos para enviar el pago; si no, la prenda pasa al siguiente interesado. Luego tienes ${DIAS_RESERVA} días para completar el pago total.`,
-        ].join('\n'),
-        necesitaHumano: true,
-        nota: 'No reconocí la prenda: confirma que sigue disponible antes de enviar los números de pago.',
-        accion: 'none',
-        // Lleva los números de pago: nunca sale solo, la dueña confirma la prenda primero.
-        soloSeguro: false,
-      };
-    }
-    const queEs = [prenda.descripcion, prenda.precio ? `a ${soles(prenda.precio)}` : ''].filter(Boolean).join(' ');
+    const quiere = /pago\s+complet|pagar(la|lo)?\s+(todo|complet)|pag(o|ar)\s+total|cancelar(la|lo)?\s+todo/i.test(textosCliente)
+      ? 'completo'
+      : /reserv|separ/i.test(textosCliente)
+        ? 'reserva'
+        : null;
+    const respuesta =
+      quiere === 'reserva'
+        ? [
+            `Aún disponible ✅ Para separar tu prenda yapea *${soles(reserva)}* a:`,
+            '',
+            MEDIOS_PAGO,
+            '',
+            '📸 Envíanos la captura del pago y la captura de tu prenda donde se vea el precio.',
+            '',
+            `⏱️ Tienes 5 minutos para enviar el pago; si no, la prenda pasa al siguiente interesado. Luego tienes ${DIAS_RESERVA} días para completar el pago total.`,
+          ].join('\n')
+        : quiere === 'completo'
+          ? [
+              `Aún disponible ✅ Puedes pagarla completa${prenda.precio ? ` (*${soles(prenda.precio)}*)` : ''} 👇`,
+              '',
+              MEDIOS_PAGO,
+              '',
+              'Envíanos la captura del comprobante y te la confirmamos ✨',
+            ].join('\n')
+          : 'Aún disponible ✅ ¿Deseas reservar o pago completo?';
     return {
       ...base,
-      respuesta: [
-        `Sí, está disponible${queEs ? ` (${queEs})` : ''} ☺️`,
-        `Puedes *separarla con ${soles(reserva)}*${prenda.precio ? ` o *llevártela pagando ${soles(prenda.precio)}*` : ' o pagarla completa'} 👇`,
-        '',
-        MEDIOS_PAGO,
-        '',
-        'Envíanos la captura del comprobante y te la confirmamos ✨',
-      ].join('\n'),
+      respuesta,
       necesitaHumano: true,
       nota: [
-        vendida
-          ? `⚠️ En Percha ${reconocida!.code} figura como ${reconocida!.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}: si ya no está, cambia el mensaje por "Agotado 😥".`
-          : 'Confirma que la prenda sigue disponible antes de enviar.',
-        prenda.precio ? '' : 'No se vio el precio: agrégalo o pide la captura con el precio.',
+        !reconocida
+          ? 'No reconocí la prenda: confirma que sigue disponible antes de enviar.'
+          : vendida
+            ? `⚠️ En Percha ${reconocida.code} figura como ${reconocida.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}: si ya no está, cambia el mensaje por "Agotado 😥".`
+            : 'Confirma que la prenda sigue disponible antes de enviar.',
+        quiere === 'completo' && !prenda.precio ? 'No se vio el precio: agrégalo o pide la captura con el precio.' : '',
       ]
         .filter(Boolean)
         .join(' '),
       accion: 'none',
-      // Lleva los números de pago: nunca sale solo, la dueña confirma la prenda primero.
+      // Dice "Aún disponible": nunca sale solo, la dueña confirma la prenda primero.
       soloSeguro: false,
     };
   }
@@ -607,7 +609,7 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
   while (i >= 0 && mensajes[i].direction === 'inbound') i--;
   const reciente = i >= 0 && Date.now() - new Date(mensajes[i].dateAdded).getTime() < 12 * 3600_000;
   const ultimaDeLaTienda = reciente ? (mensajes[i].body ?? '') : '';
-  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda);
+  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '));
   return { error: null, decision, prendas, reconocida, propuesta } as const;
 }
 
