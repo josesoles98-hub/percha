@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { cache } from 'react';
 
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
 
@@ -10,8 +11,12 @@ import { requireSupabaseEnv } from '../env';
  *
  * Usa las cookies de la petición, así que respeta la sesión del usuario y sus
  * políticas RLS. Nunca usa la clave `service_role`.
+ *
+ * Con `cache`, el marco de la app y la página comparten el MISMO cliente
+ * dentro de una petición: eso deja que las consultas repetidas (quién soy,
+ * cuál es mi tienda) se hagan una sola vez en vez de una por componente.
  */
-export async function createClient() {
+export const createClient = cache(async function createClient() {
   const { url, anonKey } = requireSupabaseEnv();
   const cookieStore = await cookies();
 
@@ -32,4 +37,4 @@ export async function createClient() {
       },
     },
   });
-}
+});

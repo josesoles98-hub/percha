@@ -86,6 +86,13 @@ export interface ItemPhoto {
   position: number;
   blurhash: string | null;
   status: PhotoStatus;
+  /**
+   * Copia mediana (≤540×720) en el bucket público `item-thumbs`: la que usan
+   * las cuadrículas. null mientras no se ha generado (se usa la normal).
+   */
+  thumb?: string | null;
+  width?: number | null;
+  height?: number | null;
 }
 
 /** Corresponde a una fila de la vista `items_view`. */
@@ -126,6 +133,10 @@ export interface Item {
   customerId: string | null;
   /** Tiene al menos una foto con modelo (filtro «Con modelo»). */
   conModelo?: boolean;
+  /** Tipo de prenda que la IA vio en la foto ('polera', 'casaca', 'polo'…). */
+  aiTipo?: string | null;
+  /** Lo que la IA vio en la foto ("polera gris Nike logo bordado hombre"). */
+  aiDesc?: string | null;
 
   soldAt: string | null;
   soldPriceCents: number | null;

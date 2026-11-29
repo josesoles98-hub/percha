@@ -168,3 +168,190 @@ select {
 @utility shadow-float {
   box-shadow: var(--shadow-float);
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   Tema "La Visera" — marfil, verde bosque y latón
+
+   Se activa con data-tema="visera" (ver lib/temas.ts). Solo cambia
+   variables y detalles de tipografía: ninguna pantalla tiene un diseño
+   aparte, así que cualquier mejora a la base le llega también a este tema.
+   Más sobrio que el base: fondo cálido, esquinas casi rectas, títulos en
+   serif y letras espaciadas en etiquetas y botones principales.
+   ═══════════════════════════════════════════════════════════════════ */
+[data-tema='visera'] {
+  --bg: #faf8f3;
+  --surface: #f3efe6;
+  --line: #e2dccd;
+  --ink: #17201b;
+  --muted: #7a7b70;
+
+  --accent: #24392f;
+  --accent-soft: #e6ebe3;
+  --accent-ink: #faf8f3;
+  --brass: #a8874b;
+
+  /* Las utilidades de Tailwind (bg-accent, text-muted…) leen estas variables
+     ya resueltas en :root, así que hay que volver a apuntarlas acá. */
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+
+  --radius-card: 4px;
+  --radius-control: 3px;
+  --radius-sheet: 8px;
+
+  --shadow-card: 0 1px 2px rgb(23 32 27 / 0.05), 0 8px 24px -14px rgb(23 32 27 / 0.14);
+  --shadow-float: 0 12px 32px -8px rgb(36 57 47 / 0.4);
+
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+
+  background: var(--bg);
+  color: var(--ink);
+}
+
+[data-tema='visera'] :focus-visible {
+  outline-color: var(--brass);
+}
+
+[data-tema='visera'] ::selection {
+  background: var(--accent-soft);
+}
+
+[data-tema='visera'] h1,
+[data-tema='visera'] h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+
+/* Etiquetas de campo: pequeñas, en mayúscula y espaciadas */
+[data-tema='visera'] :is(label, span).block.text-label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Botón principal (ancho completo) */
+[data-tema='visera'] :is(button, a).bg-accent.w-full {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+/* Opciones elegibles (tipo de documento, tamaño de paquete): rectas, no píldoras */
+[data-tema='visera'] button[aria-pressed].rounded-full {
+  border-radius: 2px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Tema "Catálogo" — la vitrina pública que abren los clientes
+
+   Blanco, tinta negra y nada más: el color lo ponen las prendas. Esquinas
+   casi rectas, títulos en serif y etiquetas pequeñas en mayúscula
+   espaciada. Se activa con data-tema="catalogo" (components/catalogo).
+   ═══════════════════════════════════════════════════════════════════ */
+[data-tema='catalogo'] {
+  --bg: #ffffff;
+  --surface: #f6f5f2;
+  --line: #ebe9e4;
+  --ink: #111111;
+  --muted: #74726d;
+
+  --accent: #111111;
+  --accent-soft: #f1efea;
+  --accent-ink: #ffffff;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+
+  --radius-card: 3px;
+  --radius-control: 2px;
+  --radius-sheet: 14px;
+
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+
+  background: var(--bg);
+  color: var(--ink);
+}
+
+[data-tema='catalogo'] :focus-visible {
+  outline-color: var(--ink);
+}
+
+/* Etiqueta pequeña en mayúscula espaciada (marca, secciones, avisos) */
+@utility cat-etiqueta {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+@utility cat-serif {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* Sin barra de desplazamiento en las filas que se deslizan de lado */
+@utility sin-barra {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Las tarjetas entran con un fundido suave al aparecer en pantalla */
+@keyframes cat-aparece {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility cat-aparece {
+  animation: cat-aparece 0.55s var(--ease-out-quick) both;
+}
+
+@keyframes cat-sube {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@utility cat-sube {
+  animation: cat-sube 0.32s var(--ease-out-quick) both;
+}
+
+@keyframes cat-funde {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@utility cat-funde {
+  animation: cat-funde 0.25s ease-out both;
+}

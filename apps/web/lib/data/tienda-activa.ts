@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { cache } from 'react';
 
 import type { Membresia } from './inventory';
 import { STORE_COLUMNS, mapStore, type StoreRow } from './mappers';
@@ -19,11 +20,20 @@ import { STORE_COLUMNS, mapStore, type StoreRow } from './mappers';
 
 export const COOKIE_TIENDA = 'percha_tienda';
 
-/** Todas las tiendas de la cuenta, en el orden en que se unió a ellas. */
-export async function listarMembresias(supabase: SupabaseClient): Promise<Membresia[]> {
+/**
+ * Quién está usando la app. Se pregunta una sola vez por petición: antes el
+ * marco, la lista de tiendas y la página lo preguntaban cada uno por su
+ * cuenta (tres viajes al servidor de sesiones por cada pantalla).
+ */
+export const getUsuario = cache(async (supabase: SupabaseClient) => {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  return user;
+});
+
+async function leerMembresias(supabase: SupabaseClient): Promise<Membresia[]> {
+  const user = await getUsuario(supabase);
   if (!user) return [];
 
   const { data } = await supabase
@@ -43,6 +53,9 @@ export async function listarMembresias(supabase: SupabaseClient): Promise<Membre
   });
 }
 
+/** Todas las tiendas de la cuenta, en el orden en que se unió a ellas. */
+export const listarMembresias = cache(leerMembresias);
+
 /**
  * La tienda con la que se está trabajando.
  *
@@ -56,7 +69,8 @@ export async function getMembresia(supabase: SupabaseClient): Promise<Membresia 
 
   if (membresias.length === 0) {
     const { data: tiendaUnida } = await supabase.rpc('aceptar_invitacion');
-    if (tiendaUnida) membresias = await listarMembresias(supabase);
+    // Recién unida: se vuelve a leer sin pasar por la copia de esta petición.
+    if (tiendaUnida) membresias = await leerMembresias(supabase);
   }
 
   if (membresias.length === 0) return null;

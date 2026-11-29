@@ -4,17 +4,33 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { formatMoney, GENDER_META, ITEM_GENDERS } from '@percha/core';
 
-import type { Catalogos, Filtros, Orden } from '@/lib/data/inventory';
+import { TIPOS_PRENDA } from '@/lib/data/agente';
+import type { Catalogos, Filtros, Orden, ResumenTipo } from '@/lib/data/inventory';
 import { contarFiltrosActivos, paramsDesdeFiltros } from '@/lib/filtros-url';
 
 const RAPIDOS = [
   { clave: 'todo', etiqueta: 'Todo' },
-  { clave: 'modelo', etiqueta: '📸 Con modelo' },
   { clave: 'available', etiqueta: '🟢 Disponibles' },
+  { clave: 'faltan', etiqueta: '✏️ Falta precio o talla' },
+  { clave: 'modelo', etiqueta: '📸 Con modelo' },
   { clave: 'reserved', etiqueta: '🟡 Reservadas' },
   { clave: 'sold', etiqueta: '🔴 Vendidas' },
   { clave: 'nuevas', etiqueta: '✨ Nuevas' },
 ] as const;
+
+/** Pestanas por tipo de prenda, en el orden de siempre y solo las que tienen prendas. */
+function pestanasDeTipo(resumen: ResumenTipo[]) {
+  const porTipo = new Map(resumen.map((r) => [r.tipo, r]));
+  const conocidas = TIPOS_PRENDA.filter((t) => (porTipo.get(t.tipo)?.total ?? 0) > 0).map((t) => ({
+    tipo: t.tipo as string,
+    etiqueta: `${t.emoji} ${t.etiqueta}`,
+    total: porTipo.get(t.tipo)!.total,
+  }));
+  const otras = porTipo.get('otro');
+  return otras && otras.total > 0
+    ? [...conocidas, { tipo: 'otro', etiqueta: '🏷️ Otras', total: otras.total }]
+    : conocidas;
+}
 
 const ORDENES: Array<{ valor: Orden; etiqueta: string }> = [
   { valor: 'recientes', etiqueta: 'Más recientes' },
@@ -33,10 +49,13 @@ export function SearchAndFilters({
   filtros,
   catalogos,
   simbolo,
+  resumen = [],
 }: {
   filtros: Filtros;
   catalogos: Catalogos;
   simbolo: string;
+  /** Conteo por tipo de prenda: pinta las pestañas "Poleras 103 · Polos 71…". */
+  resumen?: ResumenTipo[];
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -80,9 +99,23 @@ export function SearchAndFilters({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [texto]);
 
+  const tipos = pestanasDeTipo(resumen);
+  const totalPrendas = resumen.reduce((n, r) => n + r.total, 0);
+  const conteos: Partial<Record<(typeof RAPIDOS)[number]['clave'], number>> = {
+    available: resumen.reduce((n, r) => n + r.disponibles, 0),
+    faltan: resumen.reduce((n, r) => n + r.porCompletar, 0),
+    modelo: resumen.reduce((n, r) => n + r.conModelo, 0),
+    reserved: resumen.reduce((n, r) => n + r.reservadas, 0),
+    sold: resumen.reduce((n, r) => n + r.vendidas, 0),
+  };
+
   function alternarRapido(clave: (typeof RAPIDOS)[number]['clave']) {
     if (clave === 'todo') {
-      navegar({ ...filtros, status: 'all', nuevas: false, conModelo: false });
+      navegar({ ...filtros, status: 'all', nuevas: false, conModelo: false, porCompletar: false });
+      return;
+    }
+    if (clave === 'faltan') {
+      navegar({ ...filtros, porCompletar: !filtros.porCompletar });
       return;
     }
     if (clave === 'modelo') {
@@ -97,7 +130,10 @@ export function SearchAndFilters({
   }
 
   const rapidoActivo = (clave: (typeof RAPIDOS)[number]['clave']) => {
-    if (clave === 'todo') return filtros.status === 'all' && !filtros.nuevas && !filtros.conModelo;
+    if (clave === 'todo') {
+      return filtros.status === 'all' && !filtros.nuevas && !filtros.conModelo && !filtros.porCompletar;
+    }
+    if (clave === 'faltan') return Boolean(filtros.porCompletar);
     if (clave === 'modelo') return Boolean(filtros.conModelo);
     if (clave === 'nuevas') return Boolean(filtros.nuevas);
     return filtros.status === clave;
@@ -135,10 +171,34 @@ export function SearchAndFilters({
           )}
         </div>
 
+        {/* Tipo de prenda: la forma principal de recorrer el inventario */}
+        {tipos.length > 0 && (
+          <nav
+            aria-label="Tipo de prenda"
+            className="-mx-4 mt-2 flex gap-5 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <Pestana activa={!filtros.tipo} onClick={() => navegar({ ...filtros, tipo: null })}>
+              Todas <Conteo>{totalPrendas}</Conteo>
+            </Pestana>
+            {tipos.map((t) => (
+              <Pestana
+                key={t.tipo}
+                activa={filtros.tipo === t.tipo}
+                onClick={() => navegar({ ...filtros, tipo: filtros.tipo === t.tipo ? null : t.tipo })}
+              >
+                {t.etiqueta} <Conteo>{t.total}</Conteo>
+              </Pestana>
+            ))}
+          </nav>
+        )}
+
         <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {RAPIDOS.map((r) => (
             <Chip key={r.clave} activo={rapidoActivo(r.clave)} onClick={() => alternarRapido(r.clave)}>
               {r.etiqueta}
+              {!filtros.tipo && conteos[r.clave] !== undefined && resumen.length > 0 && (
+                <span className="ml-1 tabular-nums opacity-60">{conteos[r.clave]}</span>
+              )}
             </Chip>
           ))}
 
@@ -169,6 +229,33 @@ export function SearchAndFilters({
       )}
     </>
   );
+}
+
+function Pestana({
+  activa,
+  onClick,
+  children,
+}: {
+  activa: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={activa}
+      className={`-mb-px shrink-0 whitespace-nowrap border-b-2 pb-2 pt-1 text-label transition-colors ${
+        activa ? 'border-accent font-semibold text-ink' : 'border-transparent text-muted'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Conteo({ children }: { children: React.ReactNode }) {
+  return <span className="text-caption font-normal tabular-nums text-muted">{children}</span>;
 }
 
 function Chip({
@@ -243,6 +330,8 @@ function HojaFiltros({
                 precioMax: null,
                 nuevas: false,
                 conModelo: false,
+                porCompletar: false,
+                tipo: borrador.tipo ?? null,
               })
             }
             className="tap text-label text-muted underline underline-offset-4"

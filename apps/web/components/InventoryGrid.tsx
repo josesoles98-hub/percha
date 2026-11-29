@@ -6,11 +6,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Item } from '@percha/core';
 
 import { useToast, vibrar } from '@/components/Toast';
-import { firmarFotos, listarPrendas, type Filtros } from '@/lib/data/inventory';
+import { listarPrendas, urlsDePortada, type Filtros } from '@/lib/data/inventory';
 import { enviarVariasAPapelera } from '@/lib/data/mutations';
 import { createClient } from '@/lib/supabase/client';
 
 import { ItemCard } from './ItemCard';
+
+const CLAVE_COMPACTA = 'percha-cuadricula-compacta';
 
 /**
  * Cuadrícula del inventario con carga incremental.
@@ -49,6 +51,29 @@ export function InventoryGrid({
   const [urls, setUrls] = useState<Record<string, string>>(urlsIniciales);
   const [cargando, setCargando] = useState(false);
   const centinela = useRef<HTMLDivElement>(null);
+
+  // Vista compacta: una columna más, para ver más prendas de un vistazo.
+  // Se recuerda en el dispositivo.
+  const [compacta, setCompacta] = useState(false);
+  useEffect(() => {
+    try {
+      // Se lee después de pintar: el servidor no conoce la preferencia del dispositivo.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCompacta(localStorage.getItem(CLAVE_COMPACTA) === '1');
+    } catch {
+      /* sin memoria: vista normal */
+    }
+  }, []);
+  function alternarCompacta() {
+    setCompacta((previa) => {
+      try {
+        localStorage.setItem(CLAVE_COMPACTA, previa ? '0' : '1');
+      } catch {
+        /* sin memoria */
+      }
+      return !previa;
+    });
+  }
 
   // Para cuando una carga masiva sale mal y hay que borrar varias de un
   // tirón, en vez de abrir la ficha de cada una para eliminarla.
@@ -111,14 +136,10 @@ export function InventoryGrid({
         tallas,
       });
 
-      const rutas = pagina.items
-        .map((item) => item.photos.find((f) => f.position === 1)?.path)
-        .filter((p): p is string => Boolean(p));
-
-      const firmadas = await firmarFotos(supabase, rutas);
+      const nuevas = await urlsDePortada(supabase, pagina.items);
 
       setItems((previos) => [...previos, ...pagina.items]);
-      setUrls((previas) => ({ ...previas, ...Object.fromEntries(firmadas) }));
+      setUrls((previas) => ({ ...previas, ...nuevas }));
       setCursor(pagina.nextCursor);
       setOffset(pagina.nextOffset);
     } finally {
@@ -204,23 +225,39 @@ export function InventoryGrid({
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={() => setModoSeleccion(true)}
-            className="tap text-caption text-accent underline underline-offset-4"
-          >
-            Seleccionar varias
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setModoSeleccion(true)}
+              className="tap text-caption text-accent underline underline-offset-4"
+            >
+              Seleccionar varias
+            </button>
+            <button
+              type="button"
+              onClick={alternarCompacta}
+              aria-pressed={compacta}
+              className="tap ml-auto text-caption text-muted underline underline-offset-4"
+            >
+              {compacta ? 'Fotos más grandes' : 'Ver más por fila'}
+            </button>
+          </>
         )}
       </div>
 
-      <ul className="grid grid-cols-2 gap-3 pb-24 sm:grid-cols-3">
+      <ul
+        className={`grid pb-24 ${
+          compacta
+            ? 'grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6'
+            : 'grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
+        }`}
+      >
         {items.map((item) => (
           <li key={item.id}>
             <ItemCard
               item={item}
               simbolo={simbolo}
-              fotoUrl={urls[item.photos.find((f) => f.position === 1)?.path ?? ''] ?? null}
+              fotoUrl={urls[item.id] ?? null}
               modoSeleccion={modoSeleccion}
               seleccionado={seleccionados.has(item.id)}
               onToggleSeleccion={() => alternarSeleccion(item.id)}
@@ -235,7 +272,7 @@ export function InventoryGrid({
       {modoSeleccion && (
         // z-50: por encima de la barra de navegación inferior (z-40).
         <div className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/95 px-3 py-3 pb-safe backdrop-blur">
-          <div className="mx-auto flex max-w-3xl gap-2">
+          <div className="mx-auto flex max-w-6xl gap-2">
             <button
               type="button"
               onClick={() => void borrarSeleccionadas()}

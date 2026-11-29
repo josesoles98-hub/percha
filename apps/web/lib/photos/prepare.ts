@@ -156,12 +156,29 @@ export async function prepararFoto(file: File): Promise<FotoPreparada> {
   return prepararFotoDesdeJpeg(await aJpeg(file));
 }
 
-/** Ruta en Storage. El store_id va primero porque la política RLS lo lee de ahí. */
-export function rutaFoto(storeId: string, itemId: string, position: number): string {
-  return `${storeId}/${itemId}/${position}.jpg`;
+/**
+ * Sello único de una subida. Va en el nombre del archivo para que reemplazar
+ * una foto nunca escriba encima del archivo de otra: el orden de las fotos se
+ * puede cambiar (p. ej. la de modelo primero) sin que el nombre del archivo
+ * tenga que coincidir con la posición.
+ */
+export function selloDeSubida(): string {
+  const azar = Math.floor(Math.random() * 46656)
+    .toString(36)
+    .padStart(3, '0');
+  return `${Date.now().toString(36)}${azar}`;
+}
+
+/**
+ * Ruta en Storage. El store_id va primero porque la política RLS lo lee de ahí.
+ * Con `sello` el nombre es único por subida; sin él queda el nombre fijo por
+ * posición (lo usa la importación, que necesita poder repetirse sin duplicar).
+ */
+export function rutaFoto(storeId: string, itemId: string, position: number, sello?: string): string {
+  return `${storeId}/${itemId}/${position}${sello ? `-${sello}` : ''}.jpg`;
 }
 
 /** Ruta de la copia HD: junto a la normal, con '-hd' antes de la extensión. */
-export function rutaFotoHd(storeId: string, itemId: string, position: number): string {
-  return `${storeId}/${itemId}/${position}-hd.jpg`;
+export function rutaFotoHd(storeId: string, itemId: string, position: number, sello?: string): string {
+  return `${storeId}/${itemId}/${position}${sello ? `-${sello}` : ''}-hd.jpg`;
 }

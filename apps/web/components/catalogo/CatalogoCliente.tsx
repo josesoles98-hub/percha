@@ -1,267 +1,620 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { linkLaQuiero, type Catalogo, type PrendaCatalogo } from '@/lib/catalogo';
+import {
+  linkLaQuiero,
+  linkLasQuiero,
+  linkWhatsApp,
+  obtenerFotosGrandes,
+  type Catalogo,
+  type PrendaCatalogo,
+} from '@/lib/catalogo';
+import { compararTallas } from '@/lib/tallas';
 
-const POR_PAGINA = 40;
+const POR_PAGINA = 24;
+const CLAVE_GUARDADAS = 'percha-catalogo-guardadas';
+
+/** Secciones del catálogo, en el orden en que se recorren. */
+const TIPOS: Array<{ tipo: string; etiqueta: string }> = [
+  { tipo: 'polera', etiqueta: 'Poleras' },
+  { tipo: 'casaca', etiqueta: 'Casacas' },
+  { tipo: 'polo', etiqueta: 'Polos' },
+  { tipo: 'camisa', etiqueta: 'Camisas' },
+  { tipo: 'short', etiqueta: 'Shorts' },
+  { tipo: 'jean', etiqueta: 'Jeans' },
+  { tipo: 'pantalon', etiqueta: 'Pantalones' },
+  { tipo: 'vestido', etiqueta: 'Vestidos' },
+  { tipo: 'falda', etiqueta: 'Faldas' },
+  { tipo: 'zapatilla', etiqueta: 'Zapatillas' },
+  { tipo: 'accesorio', etiqueta: 'Accesorios' },
+];
+
+/** Paleta de colores para filtrar (familias que reconoce la foto). */
+const COLORES: Array<{ id: string; etiqueta: string; hex: string }> = [
+  { id: 'negro', etiqueta: 'Negro', hex: '#111111' },
+  { id: 'blanco', etiqueta: 'Blanco', hex: '#ffffff' },
+  { id: 'gris', etiqueta: 'Gris', hex: '#a3a3a3' },
+  { id: 'beige', etiqueta: 'Beige', hex: '#d8c7a6' },
+  { id: 'marron', etiqueta: 'Marrón', hex: '#7a4b2a' },
+  { id: 'azul', etiqueta: 'Azul', hex: '#2f4f8f' },
+  { id: 'verde', etiqueta: 'Verde', hex: '#3f6b4a' },
+  { id: 'rojo', etiqueta: 'Rojo', hex: '#b3262d' },
+  { id: 'rosado', etiqueta: 'Rosado', hex: '#f0a8c0' },
+  { id: 'morado', etiqueta: 'Morado', hex: '#7b5ea7' },
+  { id: 'amarillo', etiqueta: 'Amarillo', hex: '#efc93b' },
+  { id: 'naranja', etiqueta: 'Naranja', hex: '#e8792b' },
+];
 
 const GENEROS: Array<{ id: 'dama' | 'varon'; etiqueta: string }> = [
   { id: 'dama', etiqueta: 'Mujer' },
   { id: 'varon', etiqueta: 'Hombre' },
 ];
 
-// Orden natural de tallas: letras de menor a mayor y luego números.
-const ORDEN_LETRAS = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
-function ordenTalla(t: string) {
-  const i = ORDEN_LETRAS.indexOf(t.toUpperCase());
-  if (i >= 0) return i;
-  const n = parseFloat(t);
-  return Number.isNaN(n) ? 999 : 100 + n;
-}
+type Orden = 'nuevas' | 'menor' | 'mayor';
+const ETIQUETA_ORDEN: Record<Orden, string> = { nuevas: 'Más nuevas', menor: 'Menor precio', mayor: 'Mayor precio' };
+
+const ETIQUETA_COLOR = new Map(COLORES.map((c) => [c.id, c.etiqueta]));
+
+/** 'Poleras' → 'Polera', 'Pantalones' → 'Pantalón'. */
+const SINGULAR: Record<string, string> = {
+  polera: 'Polera',
+  casaca: 'Casaca',
+  polo: 'Polo',
+  camisa: 'Camisa',
+  short: 'Short',
+  jean: 'Jean',
+  pantalon: 'Pantalón',
+  vestido: 'Vestido',
+  falda: 'Falda',
+  zapatilla: 'Zapatillas',
+  accesorio: 'Accesorio',
+};
+
+const tipoDe = (p: PrendaCatalogo) => SINGULAR[p.tipo ?? ''] ?? p.categoria ?? null;
+const titulo = (p: PrendaCatalogo) => p.marca ?? tipoDe(p) ?? 'Prenda vintage';
+/** "Polera · Gris": corto y parejo en todas las tarjetas. */
+const subtitulo = (p: PrendaCatalogo) =>
+  [p.marca ? tipoDe(p) : null, ETIQUETA_COLOR.get(p.color ?? '')].filter(Boolean).join(' · ') || 'Pieza única';
 
 /**
- * Catálogo para clientes: todas las prendas disponibles, con filtros, y un
- * botón que abre WhatsApp con el código de la prenda ya escrito (así el
- * agente sabe exactamente cuál quieren).
+ * Catálogo para clientes.
+ *
+ * Una vitrina blanca y limpia: las prendas (con la foto de modelo primero)
+ * son todo el color. Se recorre por tipo de prenda, se filtra por talla,
+ * color y para quién, y cada prenda se pide por WhatsApp con su código ya
+ * escrito. Las guardadas con el corazón se pueden pedir todas juntas.
  */
-export function CatalogoCliente({ catalogo }: { catalogo: Catalogo }) {
+export function CatalogoCliente({ catalogo, slug }: { catalogo: Catalogo; slug: string }) {
   const { tienda, prendas } = catalogo;
 
+  const [tipo, setTipo] = useState<string | null>(null);
   const [talla, setTalla] = useState<string | null>(null);
-  const [categoria, setCategoria] = useState<string | null>(null);
+  const [color, setColor] = useState<string | null>(null);
   const [genero, setGenero] = useState<'dama' | 'varon' | null>(null);
   const [marca, setMarca] = useState('');
   const [busqueda, setBusqueda] = useState('');
-  const [orden, setOrden] = useState<'nuevas' | 'precio'>('nuevas');
+  const [orden, setOrden] = useState<Orden>('nuevas');
+  const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
   const [visibles, setVisibles] = useState(POR_PAGINA);
   const [abierta, setAbierta] = useState<PrendaCatalogo | null>(null);
+  const [guardadas, setGuardadas] = useState<string[]>([]);
+  const [soloGuardadas, setSoloGuardadas] = useState(false);
+
+  const porCodigo = useMemo(() => new Map(prendas.map((p) => [p.codigo, p])), [prendas]);
+
+  // ── Guardadas (corazón): viven en el celular del cliente ───────────────
+  useEffect(() => {
+    try {
+      const previas = JSON.parse(localStorage.getItem(`${CLAVE_GUARDADAS}:${slug}`) ?? '[]');
+      // Se lee después de pintar: el servidor no conoce lo guardado en este celular.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (Array.isArray(previas)) setGuardadas(previas.filter((c) => typeof c === 'string'));
+    } catch {
+      /* sin memoria: empieza vacío */
+    }
+  }, [slug]);
+
+  const alternarGuardada = useCallback(
+    (codigo: string) => {
+      setGuardadas((previas) => {
+        const nuevas = previas.includes(codigo) ? previas.filter((c) => c !== codigo) : [...previas, codigo];
+        try {
+          localStorage.setItem(`${CLAVE_GUARDADAS}:${slug}`, JSON.stringify(nuevas));
+        } catch {
+          /* sin memoria */
+        }
+        return nuevas;
+      });
+    },
+    [slug],
+  );
+
+  // Las guardadas que ya se vendieron dejan de contar.
+  const guardadasVivas = useMemo(
+    () => guardadas.map((c) => porCodigo.get(c)).filter((p): p is PrendaCatalogo => Boolean(p)),
+    [guardadas, porCodigo],
+  );
+
+  // ── Abrir una prenda: queda en la dirección para compartirla y para que
+  //    el botón "atrás" del celular cierre la ficha en vez de salir ────────
+  const abrir = useCallback((p: PrendaCatalogo) => {
+    setAbierta(p);
+    const url = new URL(window.location.href);
+    url.searchParams.set('p', p.codigo);
+    window.history.pushState({ prenda: p.codigo }, '', url);
+  }, []);
+
+  const cerrar = useCallback(() => {
+    setAbierta(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('p')) {
+      url.searchParams.delete('p');
+      window.history.replaceState({}, '', url);
+    }
+  }, []);
+
+  useEffect(() => {
+    const desdeDireccion = () => {
+      const codigo = new URL(window.location.href).searchParams.get('p');
+      setAbierta(codigo ? (porCodigo.get(codigo.toUpperCase()) ?? null) : null);
+    };
+    desdeDireccion();
+    window.addEventListener('popstate', desdeDireccion);
+    return () => window.removeEventListener('popstate', desdeDireccion);
+  }, [porCodigo]);
+
+  // ── Opciones de los filtros: solo lo que de verdad hay ─────────────────
+  const tipos = useMemo(() => {
+    const cuenta = new Map<string, number>();
+    for (const p of prendas) if (p.tipo) cuenta.set(p.tipo, (cuenta.get(p.tipo) ?? 0) + 1);
+    return TIPOS.filter((t) => cuenta.has(t.tipo)).map((t) => ({ ...t, total: cuenta.get(t.tipo)! }));
+  }, [prendas]);
+
+  const enTipo = useMemo(() => (tipo ? prendas.filter((p) => p.tipo === tipo) : prendas), [prendas, tipo]);
 
   const tallas = useMemo(
-    () =>
-      [...new Set(prendas.map((p) => p.talla).filter((t): t is string => !!t))].sort(
-        (a, b) => ordenTalla(a) - ordenTalla(b),
-      ),
-    [prendas],
+    () => [...new Set(enTipo.map((p) => p.talla).filter((t): t is string => !!t))].sort(compararTallas),
+    [enTipo],
   );
-  const categorias = useMemo(() => {
-    const vistas = new Map<string, string | null>();
-    for (const p of prendas) if (p.categoria && !vistas.has(p.categoria)) vistas.set(p.categoria, p.emoji);
-    return [...vistas.entries()];
-  }, [prendas]);
+  const colores = useMemo(() => {
+    const presentes = new Set(enTipo.map((p) => p.color).filter(Boolean));
+    return COLORES.filter((c) => presentes.has(c.id));
+  }, [enTipo]);
   const marcas = useMemo(
     () =>
-      [...new Set(prendas.map((p) => p.marca).filter((m): m is string => !!m))].sort((a, b) =>
+      [...new Set(enTipo.map((p) => p.marca).filter((m): m is string => !!m))].sort((a, b) =>
         a.localeCompare(b, 'es'),
       ),
-    [prendas],
+    [enTipo],
   );
-  const hayGeneros = prendas.some((p) => p.genero === 'dama' || p.genero === 'varon');
+  const hayGeneros = enTipo.some((p) => p.genero === 'dama' || p.genero === 'varon');
 
   const filtradas = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
-    const lista = prendas.filter(
-      (p) =>
-        (!talla || p.talla === talla) &&
-        (!categoria || p.categoria === categoria) &&
-        (!genero || p.genero === genero || p.genero === 'unisex') &&
-        (!marca || p.marca === marca) &&
-        (!q ||
-          p.codigo.toLowerCase().includes(q) ||
-          (p.marca ?? '').toLowerCase().includes(q) ||
-          (p.nombre ?? '').toLowerCase().includes(q)),
-    );
-    return orden === 'precio' ? [...lista].sort((a, b) => a.precio - b.precio) : lista;
-  }, [prendas, talla, categoria, genero, marca, busqueda, orden]);
+    const palabras = busqueda
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .split(/\s+/)
+      .filter(Boolean);
+    const guardadasSet = new Set(guardadas);
+    const lista = enTipo.filter((p) => {
+      if (soloGuardadas && !guardadasSet.has(p.codigo)) return false;
+      if (talla && p.talla !== talla) return false;
+      if (color && p.color !== color) return false;
+      if (genero && p.genero !== genero && p.genero !== 'unisex') return false;
+      if (marca && p.marca !== marca) return false;
+      if (palabras.length > 0) {
+        const texto = `${p.codigo} ${p.marca ?? ''} ${p.nombre ?? ''} ${p.talla ?? ''} ${p.color ?? ''} ${p.tipo ?? ''}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[̀-ͯ]/g, '');
+        if (!palabras.every((palabra) => texto.includes(palabra))) return false;
+      }
+      return true;
+    });
+    if (orden === 'menor') return [...lista].sort((a, b) => a.precio - b.precio);
+    if (orden === 'mayor') return [...lista].sort((a, b) => b.precio - a.precio);
+    return lista;
+  }, [enTipo, talla, color, genero, marca, busqueda, orden, soloGuardadas, guardadas]);
 
-  const hayFiltros = Boolean(talla || categoria || genero || marca || busqueda);
+  const activos = [talla, color, genero, marca, busqueda].filter(Boolean).length;
+  const hayFiltros = activos > 0 || soloGuardadas;
 
   function limpiar() {
     setTalla(null);
-    setCategoria(null);
+    setColor(null);
     setGenero(null);
     setMarca('');
     setBusqueda('');
+    setSoloGuardadas(false);
     setVisibles(POR_PAGINA);
   }
 
-  // Cambiar un filtro vuelve a la primera página.
-  function conReinicio<T>(fn: (v: T) => void) {
-    return (v: T) => {
+  function elegirTipo(nuevo: string | null) {
+    setTipo(nuevo);
+    // Una talla o un color que no existe en el tipo nuevo dejaría la lista vacía.
+    setTalla(null);
+    setColor(null);
+    setMarca('');
+    setVisibles(POR_PAGINA);
+    window.scrollTo({ top: inicioLista.current?.offsetTop ?? 0, behavior: 'smooth' });
+  }
+
+  const conReinicio =
+    <T,>(fn: (v: T) => void) =>
+    (v: T) => {
       fn(v);
       setVisibles(POR_PAGINA);
     };
-  }
+
+  // ── Más prendas al llegar al final, sin botón ──────────────────────────
+  const inicioLista = useRef<HTMLDivElement>(null);
+  const centinela = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const nodo = centinela.current;
+    if (!nodo) return;
+    const observador = new IntersectionObserver(
+      (entradas) => {
+        if (entradas[0]?.isIntersecting) setVisibles((v) => v + POR_PAGINA);
+      },
+      { rootMargin: '600px' },
+    );
+    observador.observe(nodo);
+    return () => observador.disconnect();
+  }, []);
+
+  const nuevas = useMemo(() => prendas.filter((p) => p.nueva).slice(0, 14), [prendas]);
+  const mostrarNuevas = !tipo && !hayFiltros && nuevas.length >= 4 && nuevas.length < prendas.length;
+
+  const avisos = [
+    'Piezas únicas · una de cada una',
+    tienda.separa ? `Sepárala con ${tienda.simbolo}${tienda.separa}${tienda.dias ? ` · ${tienda.dias} días para completar` : ''}` : null,
+    'Envíos a todo el Perú',
+  ].filter((a): a is string => Boolean(a));
 
   return (
-    <div className="min-h-dvh bg-bg text-ink">
-      <header className="border-b border-line bg-surface px-4 pt-safe">
-        <div className="mx-auto flex max-w-5xl items-center gap-3 py-4">
+    <div data-tema="catalogo" className="min-h-dvh bg-bg text-ink">
+      {/* Encabezado: el logo de la tienda, a lo ancho, sobre su propio fondo */}
+      <header className={tienda.logo && tienda.logoOscuro ? 'bg-black text-white' : 'border-b border-line'}>
+        <div className="px-4 pb-5 pt-safe text-center">
           {tienda.logo ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={tienda.logo} alt="" className="size-12 rounded-full object-cover" />
-          ) : null}
-          <div className="min-w-0">
-            <h1 className="truncate text-title">{tienda.nombre}</h1>
-            <p className="text-caption text-muted">
-              {prendas.length} prendas disponibles · cada una es única
+            <img src={tienda.logo} alt={tienda.nombre} className="mx-auto mt-3 h-24 w-auto max-w-[78%] object-contain sm:h-32" />
+          ) : (
+            <p className="cat-serif mt-6 text-[1.75rem] uppercase leading-tight tracking-[0.12em] sm:text-4xl">
+              {tienda.nombre}
             </p>
-          </div>
+          )}
         </div>
       </header>
 
-      {/* Filtros (no fijos: en el celular taparían media pantalla al bajar) */}
-      <div className="border-b border-line bg-bg px-4 py-3">
-        <div className="mx-auto max-w-5xl space-y-2.5">
-          <input
-            type="search"
-            value={busqueda}
-            onChange={(e) => conReinicio(setBusqueda)(e.target.value)}
-            placeholder="Buscar marca o código…"
-            className="w-full rounded-[--radius-control] border border-line bg-surface px-3 py-2.5 text-label outline-none focus:border-accent"
-          />
+      <Avisos avisos={avisos} />
 
-          {categorias.length > 1 && (
-            <Fila>
-              {categorias.map(([nombre, emoji]) => (
-                <Chip
-                  key={nombre}
-                  activo={categoria === nombre}
-                  onClick={() => conReinicio(setCategoria)(categoria === nombre ? null : nombre)}
-                >
-                  {emoji ? `${emoji} ` : ''}
-                  {nombre}
-                </Chip>
-              ))}
-            </Fila>
-          )}
-
-          {tallas.length > 1 && (
-            <Fila>
-              <span className="shrink-0 self-center text-caption text-muted">Talla</span>
-              {tallas.map((t) => (
-                <Chip key={t} activo={talla === t} onClick={() => conReinicio(setTalla)(talla === t ? null : t)}>
-                  {t}
-                </Chip>
-              ))}
-            </Fila>
-          )}
-
-          <Fila>
-            {hayGeneros &&
-              GENEROS.map((g) => (
-                <Chip
-                  key={g.id}
-                  activo={genero === g.id}
-                  onClick={() => conReinicio(setGenero)(genero === g.id ? null : g.id)}
-                >
-                  {g.etiqueta}
-                </Chip>
-              ))}
-            {marcas.length > 1 && (
-              <select
-                value={marca}
-                onChange={(e) => conReinicio(setMarca)(e.target.value)}
-                aria-label="Marca"
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-label ${
-                  marca ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-surface'
-                }`}
-              >
-                <option value="">Todas las marcas</option>
-                {marcas.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            )}
-            <select
-              value={orden}
-              onChange={(e) => setOrden(e.target.value as 'nuevas' | 'precio')}
-              aria-label="Ordenar"
-              className="shrink-0 rounded-full border border-line bg-surface px-3 py-1.5 text-label"
-            >
-              <option value="nuevas">Más nuevas</option>
-              <option value="precio">Menor precio</option>
-            </select>
-          </Fila>
-        </div>
+      <div className="px-4 pb-7 pt-7 text-center">
+        <h1 className="cat-serif text-[1.6rem] leading-tight sm:text-4xl">Ropa americana original</h1>
+        <p className="cat-etiqueta mt-2.5 text-muted">
+          {prendas.length} {prendas.length === 1 ? 'pieza disponible' : 'piezas disponibles'} hoy
+        </p>
       </div>
 
-      <main className="mx-auto max-w-5xl px-4 pb-28 pt-4">
-        <div className="mb-3 flex items-center justify-between text-caption text-muted">
-          <span>
+      {mostrarNuevas && (
+        <section aria-label="Recién llegadas" className="mx-auto max-w-6xl pb-8">
+          <div className="flex items-baseline justify-between px-4">
+            <h2 className="cat-serif text-xl">Recién llegadas</h2>
+            <span className="cat-etiqueta text-muted">Desliza →</span>
+          </div>
+          <ul className="sin-barra mt-3 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4">
+            {nuevas.map((p) => (
+              <li key={p.codigo} className="w-[44%] shrink-0 snap-start sm:w-52">
+                <Tarjeta
+                  prenda={p}
+                  simbolo={tienda.simbolo}
+                  guardada={guardadas.includes(p.codigo)}
+                  onGuardar={() => alternarGuardada(p.codigo)}
+                  onVer={() => abrir(p)}
+                  prioridad
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Tipos de prenda: quedan fijos arriba al bajar */}
+      <div ref={inicioLista} />
+      <nav
+        aria-label="Tipo de prenda"
+        className="sticky top-0 z-20 border-y border-line bg-bg/95 backdrop-blur"
+      >
+        <div className="sin-barra mx-auto flex max-w-6xl gap-6 overflow-x-auto px-4">
+          <Pestana activa={!tipo} onClick={() => elegirTipo(null)}>
+            Todo
+          </Pestana>
+          {tipos.map((t) => (
+            <Pestana key={t.tipo} activa={tipo === t.tipo} onClick={() => elegirTipo(tipo === t.tipo ? null : t.tipo)}>
+              {t.etiqueta}
+              <span className="ml-1 font-normal tabular-nums opacity-50">{t.total}</span>
+            </Pestana>
+          ))}
+        </div>
+      </nav>
+
+      <main className="mx-auto max-w-6xl px-4 pb-36 pt-4">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-caption text-muted" role="status">
             {filtradas.length} {filtradas.length === 1 ? 'prenda' : 'prendas'}
-          </span>
-          {hayFiltros && (
-            <button type="button" onClick={limpiar} className="tap text-accent underline">
-              Quitar filtros
+            {hayFiltros && (
+              <button type="button" onClick={limpiar} className="ml-2 underline underline-offset-2">
+                Quitar filtros
+              </button>
+            )}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => conReinicio(setOrden)(orden === 'nuevas' ? 'menor' : orden === 'menor' ? 'mayor' : 'nuevas')}
+              aria-label={`Ordenar: ${ETIQUETA_ORDEN[orden]}. Toca para cambiar.`}
+              className="cat-etiqueta rounded-full border border-line bg-bg px-3 py-2"
+            >
+              ⇅ {ETIQUETA_ORDEN[orden]}
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setFiltrosAbiertos((v) => !v)}
+              aria-expanded={filtrosAbiertos}
+              className={`cat-etiqueta rounded-full border px-3 py-2 transition-colors ${
+                filtrosAbiertos || activos > 0 ? 'border-ink bg-ink text-bg' : 'border-line bg-bg'
+              }`}
+            >
+              Filtrar{activos > 0 ? ` · ${activos}` : ''}
+            </button>
+          </div>
         </div>
 
+        {filtrosAbiertos && (
+          <div className="cat-funde mt-3 space-y-4 rounded-[--radius-card] border border-line p-4">
+            <input
+              type="search"
+              value={busqueda}
+              onChange={(e) => conReinicio(setBusqueda)(e.target.value)}
+              placeholder="Buscar marca, prenda o código…"
+              aria-label="Buscar en el catálogo"
+              className="w-full border-b border-line bg-transparent py-2 text-label outline-none placeholder:text-muted focus:border-ink"
+            />
+
+            {tallas.length > 1 && (
+              <Grupo titulo="Talla">
+                {tallas.map((t) => (
+                  <Opcion key={t} activa={talla === t} onClick={() => conReinicio(setTalla)(talla === t ? null : t)}>
+                    {t}
+                  </Opcion>
+                ))}
+              </Grupo>
+            )}
+
+            {colores.length > 1 && (
+              <Grupo titulo="Color">
+                {colores.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={color === c.id}
+                    aria-label={c.etiqueta}
+                    title={c.etiqueta}
+                    onClick={() => conReinicio(setColor)(color === c.id ? null : c.id)}
+                    className={`size-8 rounded-full border transition-transform ${
+                      color === c.id ? 'scale-110 border-ink ring-2 ring-ink ring-offset-2' : 'border-line'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  />
+                ))}
+              </Grupo>
+            )}
+
+            {hayGeneros && (
+              <Grupo titulo="Para">
+                {GENEROS.map((g) => (
+                  <Opcion
+                    key={g.id}
+                    activa={genero === g.id}
+                    onClick={() => conReinicio(setGenero)(genero === g.id ? null : g.id)}
+                  >
+                    {g.etiqueta}
+                  </Opcion>
+                ))}
+              </Grupo>
+            )}
+
+            {marcas.length > 1 && (
+              <Grupo titulo="Marca">
+                <select
+                  value={marca}
+                  onChange={(e) => conReinicio(setMarca)(e.target.value)}
+                  aria-label="Marca"
+                  className="w-full max-w-xs rounded-[--radius-control] border border-line bg-bg px-3 py-2 text-label"
+                >
+                  <option value="">Todas las marcas</option>
+                  {marcas.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </Grupo>
+            )}
+          </div>
+        )}
+
         {filtradas.length === 0 ? (
-          <div className="py-16 text-center">
-            <p className="text-title">No hay prendas así ahora</p>
-            <p className="mt-1 text-muted">Prueba con otra talla o escríbenos: siempre llega ropa nueva ✨</p>
+          <div className="py-20 text-center">
+            <p className="cat-serif text-2xl">No hay prendas así ahora</p>
+            <p className="mx-auto mt-2 max-w-xs text-label text-muted">
+              Prueba con otra talla o color. Llega ropa nueva todas las semanas.
+            </p>
+            {hayFiltros && (
+              <button
+                type="button"
+                onClick={limpiar}
+                className="cat-etiqueta mt-5 rounded-full border border-ink px-5 py-3"
+              >
+                Ver todo
+              </button>
+            )}
           </div>
         ) : (
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {filtradas.slice(0, visibles).map((p) => (
-              <Tarjeta
-                key={p.codigo}
-                prenda={p}
-                simbolo={tienda.simbolo}
-                whatsapp={tienda.whatsapp}
-                onVer={() => setAbierta(p)}
-              />
+          <ul className="mt-5 grid grid-cols-2 gap-x-3 gap-y-7 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4">
+            {filtradas.slice(0, visibles).map((p, i) => (
+              <li key={p.codigo} className="cat-aparece" style={{ animationDelay: `${(i % POR_PAGINA) * 25}ms` }}>
+                <Tarjeta
+                  prenda={p}
+                  simbolo={tienda.simbolo}
+                  guardada={guardadas.includes(p.codigo)}
+                  onGuardar={() => alternarGuardada(p.codigo)}
+                  onVer={() => abrir(p)}
+                  prioridad={i < 4 && !mostrarNuevas}
+                />
+              </li>
             ))}
           </ul>
         )}
 
-        {visibles < filtradas.length && (
-          <button
-            type="button"
-            onClick={() => setVisibles((v) => v + POR_PAGINA)}
-            className="tap mx-auto mt-6 block rounded-full border border-line bg-surface px-6 py-3 text-label font-medium"
-          >
-            Ver más prendas ({filtradas.length - visibles})
-          </button>
-        )}
+        <div ref={centinela} className="h-px" />
+
+        <footer className="mt-16 border-t border-line pt-8 text-center">
+          <p className="cat-serif text-xl">¿Cómo comprar?</p>
+          <ol className="mx-auto mt-4 grid max-w-2xl gap-4 text-label text-muted sm:grid-cols-3">
+            <li>
+              <span className="cat-etiqueta block text-ink">1 · Elige</span>
+              Toca la prenda que te gusta y pídela por WhatsApp.
+            </li>
+            <li>
+              <span className="cat-etiqueta block text-ink">2 · Sepárala</span>
+              {tienda.separa
+                ? `Con ${tienda.simbolo}${tienda.separa} es tuya${tienda.dias ? `: tienes ${tienda.dias} días para completar el pago` : ''}.`
+                : 'Confirmamos que sigue disponible y la separamos para ti.'}
+            </li>
+            <li>
+              <span className="cat-etiqueta block text-ink">3 · Recíbela</span>
+              La enviamos a tu ciudad, a todo el Perú.
+            </li>
+          </ol>
+          {tienda.whatsapp && (
+            <a
+              href={linkWhatsApp(tienda.whatsapp)}
+              target="_blank"
+              rel="noreferrer"
+              className="cat-etiqueta mt-7 inline-block border-b border-ink pb-1"
+            >
+              ¿Dudas? Escríbenos por WhatsApp
+            </a>
+          )}
+          <p className="mt-8 text-caption text-muted">
+            {tienda.nombre} · Lo que ves aquí está disponible ahora.
+          </p>
+        </footer>
       </main>
+
+      {/* Guardadas: pedirlas todas juntas */}
+      {guardadasVivas.length > 0 && !abierta && (
+        <div className="cat-sube fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
+          <div className="mx-auto flex max-w-6xl items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSoloGuardadas((v) => !v);
+                setVisibles(POR_PAGINA);
+                window.scrollTo({ top: inicioLista.current?.offsetTop ?? 0, behavior: 'smooth' });
+              }}
+              className="min-w-0 flex-1 text-left"
+            >
+              <span className="block truncate text-label font-semibold">
+                ♥ {guardadasVivas.length} {guardadasVivas.length === 1 ? 'guardada' : 'guardadas'} ·{' '}
+                {tienda.simbolo}
+                {guardadasVivas.reduce((suma, p) => suma + p.precio, 0)}
+              </span>
+              <span className="block text-caption text-muted underline underline-offset-2">
+                {soloGuardadas ? 'Ver todo el catálogo' : 'Ver mis guardadas'}
+              </span>
+            </button>
+            {tienda.whatsapp && (
+              <a
+                href={linkLasQuiero(tienda.whatsapp, guardadasVivas, tienda.simbolo)}
+                target="_blank"
+                rel="noreferrer"
+                className="tap flex shrink-0 items-center gap-2 rounded-full bg-ink px-5 text-label font-semibold text-bg"
+              >
+                <IconoWhatsApp />
+                {guardadasVivas.length === 1 ? 'La quiero' : 'Las quiero'}
+              </a>
+            )}
+          </div>
+        </div>
+      )}
 
       {abierta && (
         <Detalle
+          key={abierta.codigo}
+          slug={slug}
           prenda={abierta}
           simbolo={tienda.simbolo}
           whatsapp={tienda.whatsapp}
-          onCerrar={() => setAbierta(null)}
+          separa={tienda.separa}
+          dias={tienda.dias}
+          guardada={guardadas.includes(abierta.codigo)}
+          onGuardar={() => alternarGuardada(abierta.codigo)}
+          parecidas={prendas
+            .filter((p) => p.codigo !== abierta.codigo && p.tipo === abierta.tipo)
+            .sort((a, b) => Number(b.talla === abierta.talla) - Number(a.talla === abierta.talla))
+            .slice(0, 8)}
+          onVer={(p) => {
+            setAbierta(p);
+            const url = new URL(window.location.href);
+            url.searchParams.set('p', p.codigo);
+            window.history.replaceState({ prenda: p.codigo }, '', url);
+          }}
+          onCerrar={cerrar}
         />
       )}
     </div>
   );
 }
 
-function Fila({ children }: { children: React.ReactNode }) {
-  return <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]">{children}</div>;
+/** Barra fina de arriba: los avisos se van turnando solos. */
+function Avisos({ avisos }: { avisos: string[] }) {
+  const [indice, setIndice] = useState(0);
+  useEffect(() => {
+    if (avisos.length < 2) return;
+    const t = setInterval(() => setIndice((i) => (i + 1) % avisos.length), 3800);
+    return () => clearInterval(t);
+  }, [avisos.length]);
+
+  if (avisos.length === 0) return null;
+  return (
+    <div className="border-b border-line bg-surface px-4">
+      <p key={indice} className="cat-etiqueta cat-funde py-2.5 text-center" aria-live="off">
+        {avisos[indice]}
+      </p>
+    </div>
+  );
 }
 
-function Chip({
-  activo,
+function Pestana({
+  activa,
   onClick,
   children,
 }: {
-  activo: boolean;
+  activa: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
-      aria-pressed={activo}
+      aria-pressed={activa}
       onClick={onClick}
-      className={`tap shrink-0 rounded-full border px-3 py-1.5 text-label ${
-        activo ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-surface'
+      className={`cat-etiqueta -mb-px shrink-0 whitespace-nowrap border-b-2 py-3.5 transition-colors ${
+        activa ? 'border-ink text-ink' : 'border-transparent text-muted'
       }`}
     >
       {children}
@@ -269,132 +622,358 @@ function Chip({
   );
 }
 
-function BotonLaQuiero({
-  prenda,
-  simbolo,
-  whatsapp,
-  grande = false,
-}: {
-  prenda: PrendaCatalogo;
-  simbolo: string;
-  whatsapp: string | null;
-  grande?: boolean;
-}) {
-  if (!whatsapp) return null;
+function Grupo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
-    <a
-      href={linkLaQuiero(whatsapp, prenda, simbolo)}
-      target="_blank"
-      rel="noreferrer"
-      className={`tap block rounded-[--radius-control] bg-[#25D366] text-center font-semibold text-white ${
-        grande ? 'px-4 py-3.5 text-body' : 'px-2 py-2 text-label'
+    <fieldset>
+      <legend className="cat-etiqueta mb-2 text-muted">{titulo}</legend>
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
+    </fieldset>
+  );
+}
+
+function Opcion({
+  activa,
+  onClick,
+  children,
+}: {
+  activa: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={activa}
+      onClick={onClick}
+      className={`min-w-11 rounded-[--radius-control] border px-3 py-2 text-label transition-colors ${
+        activa ? 'border-ink bg-ink text-bg' : 'border-line bg-bg'
       }`}
     >
-      La quiero 🤍
-    </a>
+      {children}
+    </button>
+  );
+}
+
+function Corazon({ guardada, onClick, grande = false }: { guardada: boolean; onClick: () => void; grande?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={guardada}
+      aria-label={guardada ? 'Quitar de guardadas' : 'Guardar prenda'}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`flex items-center justify-center rounded-full bg-bg/90 shadow-sm backdrop-blur transition-transform active:scale-90 ${
+        grande ? 'size-11 text-xl' : 'size-9 text-base'
+      } ${guardada ? 'text-[#c0262d]' : 'text-ink'}`}
+    >
+      {guardada ? '♥' : '♡'}
+    </button>
+  );
+}
+
+function IconoWhatsApp() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-5 shrink-0 fill-current">
+      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+    </svg>
   );
 }
 
 function Tarjeta({
   prenda: p,
   simbolo,
-  whatsapp,
+  guardada,
+  onGuardar,
   onVer,
+  prioridad = false,
 }: {
   prenda: PrendaCatalogo;
   simbolo: string;
-  whatsapp: string | null;
+  guardada: boolean;
+  onGuardar: () => void;
   onVer: () => void;
+  prioridad?: boolean;
 }) {
   return (
-    <li className="flex flex-col overflow-hidden rounded-[--radius-card] border border-line bg-bg shadow-card">
-      <button type="button" onClick={onVer} className="relative block aspect-[4/5] bg-surface">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={p.fotos[0]} alt={p.nombre ?? p.marca ?? p.codigo} loading="lazy" className="size-full object-cover" />
-        {p.nueva && (
-          <span className="absolute left-2 top-2 rounded-full bg-accent px-2 py-0.5 text-caption font-semibold text-accent-ink">
-            Nueva
-          </span>
-        )}
-        {p.fotos.length > 1 && (
-          <span className="absolute bottom-2 right-2 rounded-full bg-black/55 px-2 py-0.5 text-caption text-white">
-            {p.fotos.length} fotos
-          </span>
-        )}
+    <article className="group relative">
+      <button type="button" onClick={onVer} className="block w-full text-left" aria-label={`Ver ${titulo(p)}`}>
+        <div className="relative aspect-3/4 overflow-hidden rounded-[--radius-card] bg-surface">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={p.fotos[0]}
+            alt={`${titulo(p)}${p.talla ? `, talla ${p.talla}` : ''}`}
+            loading={prioridad ? 'eager' : 'lazy'}
+            fetchPriority={prioridad ? 'high' : 'auto'}
+            decoding="async"
+            className="size-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+          />
+          {/* En computadora, al pasar el cursor se asoma la segunda foto */}
+          {p.fotos[1] && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={p.fotos[1]}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 hidden size-full object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100 [@media(hover:hover)]:block"
+            />
+          )}
+          {p.nueva && (
+            <span className="cat-etiqueta absolute left-2 top-2 bg-ink px-2 py-1 text-[0.625rem] text-bg">Nueva</span>
+          )}
+        </div>
+        <div className="mt-2.5">
+          <p className="cat-etiqueta truncate">{titulo(p)}</p>
+          <p className="mt-0.5 truncate text-caption text-muted">{subtitulo(p)}</p>
+          <p className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-label font-semibold tabular-nums">
+              {simbolo}
+              {p.precio}
+            </span>
+            {p.talla && <span className="text-caption text-muted">Talla {p.talla}</span>}
+          </p>
+        </div>
       </button>
-      <div className="flex flex-1 flex-col gap-2 p-2.5">
-        <div className="min-w-0">
-          <p className="truncate text-label font-semibold">{p.marca ?? p.nombre ?? 'Prenda vintage'}</p>
-          <p className="text-caption text-muted">
-            {p.talla ? `Talla ${p.talla}` : 'Talla por confirmar'}
-          </p>
-          <p className="mt-0.5 text-body font-bold">
-            {simbolo}
-            {p.precio}
-          </p>
-        </div>
-        <div className="mt-auto">
-          <BotonLaQuiero prenda={p} simbolo={simbolo} whatsapp={whatsapp} />
-        </div>
-      </div>
-    </li>
+      <span className="absolute right-2 top-2">
+        <Corazon guardada={guardada} onClick={onGuardar} />
+      </span>
+    </article>
   );
 }
 
 function Detalle({
+  slug,
   prenda: p,
   simbolo,
   whatsapp,
+  separa,
+  dias,
+  guardada,
+  onGuardar,
+  parecidas,
+  onVer,
   onCerrar,
 }: {
+  slug: string;
   prenda: PrendaCatalogo;
   simbolo: string;
   whatsapp: string | null;
+  separa?: number;
+  dias?: number | null;
+  guardada: boolean;
+  onGuardar: () => void;
+  parecidas: PrendaCatalogo[];
+  onVer: (p: PrendaCatalogo) => void;
   onCerrar: () => void;
 }) {
+  const [grandes, setGrandes] = useState<string[]>([]);
+  const [indice, setIndice] = useState(0);
+  const [copiado, setCopiado] = useState(false);
+  const carrusel = useRef<HTMLDivElement>(null);
+
+  // La foto grande llega aparte; mientras tanto se ve la mediana (ya en caché).
+  useEffect(() => {
+    let vigente = true;
+    void obtenerFotosGrandes(slug, p.codigo).then((fotos) => {
+      if (vigente && fotos.length === p.fotos.length) setGrandes(fotos);
+    });
+    return () => {
+      vigente = false;
+    };
+  }, [slug, p.codigo, p.fotos.length]);
+
+  // Con la ficha abierta, el fondo no se desplaza; Escape la cierra.
+  useEffect(() => {
+    const previo = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCerrar();
+    };
+    window.addEventListener('keydown', tecla);
+    return () => {
+      document.body.style.overflow = previo;
+      window.removeEventListener('keydown', tecla);
+    };
+  }, [onCerrar]);
+
+  function alDeslizar() {
+    const nodo = carrusel.current;
+    if (!nodo) return;
+    setIndice(Math.round(nodo.scrollLeft / nodo.clientWidth));
+  }
+
+  function irA(i: number) {
+    const nodo = carrusel.current;
+    if (!nodo) return;
+    nodo.scrollTo({ left: i * nodo.clientWidth, behavior: 'smooth' });
+  }
+
+  async function compartir() {
+    const url = window.location.href;
+    const texto = `${titulo(p)}${p.talla ? ` · talla ${p.talla}` : ''} · ${simbolo}${p.precio}`;
+    try {
+      if (navigator.share) await navigator.share({ title: texto, text: texto, url });
+      else {
+        await navigator.clipboard.writeText(url);
+        setCopiado(true);
+        setTimeout(() => setCopiado(false), 2000);
+      }
+    } catch {
+      /* canceló: no pasa nada */
+    }
+  }
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={p.marca ?? p.codigo}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center"
+      aria-label={titulo(p)}
+      className="cat-funde fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-6"
       onClick={onCerrar}
     >
       <div
-        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[--radius-sheet] bg-bg pb-safe sm:rounded-[--radius-sheet]"
+        className="cat-sube relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-y-auto rounded-t-[--radius-sheet] bg-bg sm:max-h-[90dvh] sm:flex-row sm:overflow-hidden sm:rounded-[--radius-card]"
         onClick={(e) => e.stopPropagation()}
       >
+        <button
+          type="button"
+          onClick={onCerrar}
+          aria-label="Cerrar"
+          className="absolute right-3 top-3 z-10 flex size-10 items-center justify-center rounded-full bg-bg/90 text-lg shadow-sm backdrop-blur"
+        >
+          ✕
+        </button>
+
         {/* Fotos: se deslizan de lado */}
-        <div className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none]">
-          {p.fotos.map((url, i) => (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={url}
-              src={url}
-              alt={`Foto ${i + 1}`}
-              className="aspect-[4/5] w-full shrink-0 snap-center object-cover"
-            />
-          ))}
-        </div>
-        <div className="space-y-3 p-4">
+        <div className="relative shrink-0 bg-surface sm:w-[54%]">
+          <div
+            ref={carrusel}
+            onScroll={alDeslizar}
+            className="sin-barra flex snap-x snap-mandatory overflow-x-auto"
+          >
+            {p.fotos.map((mediana, i) => (
+              <div
+                key={mediana}
+                className="aspect-3/4 w-full shrink-0 snap-center bg-contain bg-center bg-no-repeat sm:aspect-auto sm:h-[90dvh]"
+                style={{ backgroundImage: `url("${mediana}")` }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={grandes[i] ?? mediana}
+                  alt={`Foto ${i + 1} de ${titulo(p)}`}
+                  decoding="async"
+                  className="size-full object-contain"
+                />
+              </div>
+            ))}
+          </div>
           {p.fotos.length > 1 && (
-            <p className="text-center text-caption text-muted">← Desliza para ver las {p.fotos.length} fotos →</p>
-          )}
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-title">{p.marca ?? p.nombre ?? 'Prenda vintage'}</h2>
-              <p className="text-muted">
-                {[p.categoria, p.talla ? `Talla ${p.talla}` : null].filter(Boolean).join(' · ')}
-              </p>
-              <p className="text-caption text-muted">Código {p.codigo} · pieza única</p>
+            <div className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
+              {p.fotos.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-label={`Foto ${i + 1}`}
+                  aria-current={i === indice}
+                  onClick={() => irA(i)}
+                  className={`h-1.5 rounded-full transition-all ${i === indice ? 'w-6 bg-ink' : 'w-1.5 bg-ink/30'}`}
+                />
+              ))}
             </div>
-            <p className="text-display">
-              {simbolo}
-              {p.precio}
+          )}
+        </div>
+
+        <div className="flex flex-1 flex-col gap-5 p-5 pb-safe sm:overflow-y-auto sm:p-8">
+          <div>
+            <p className="cat-etiqueta text-muted">
+              {tipoDe(p) ?? 'Prenda'} · Pieza única
+            </p>
+            <h2 className="cat-serif mt-1.5 text-3xl leading-tight">{titulo(p)}</h2>
+            {p.nombre && p.nombre !== titulo(p) && <p className="mt-1 text-label text-muted">{p.nombre}</p>}
+            <p className="mt-3 flex items-baseline gap-3">
+              <span className="text-[1.75rem] font-semibold tabular-nums">
+                {simbolo}
+                {p.precio}
+              </span>
+              {p.talla && (
+                <span className="rounded-[--radius-control] border border-ink px-2.5 py-1 text-label font-medium">
+                  Talla {p.talla}
+                </span>
+              )}
             </p>
           </div>
-          <BotonLaQuiero prenda={p} simbolo={simbolo} whatsapp={whatsapp} grande />
-          <button type="button" onClick={onCerrar} className="tap w-full py-2 text-label text-muted">
+
+          {whatsapp && (
+            <a
+              href={linkLaQuiero(whatsapp, p, simbolo)}
+              target="_blank"
+              rel="noreferrer"
+              className="tap flex items-center justify-center gap-2.5 rounded-full bg-[#1fa855] px-5 py-4 text-body font-semibold text-white shadow-[0_10px_24px_-10px_rgb(31_168_85/0.7)] transition-transform active:scale-[0.98]"
+            >
+              <IconoWhatsApp />
+              La quiero · pedir por WhatsApp
+            </a>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onGuardar}
+              aria-pressed={guardada}
+              className={`cat-etiqueta flex-1 rounded-full border py-3 transition-colors ${
+                guardada ? 'border-ink bg-ink text-bg' : 'border-line'
+              }`}
+            >
+              {guardada ? '♥ Guardada' : '♡ Guardar'}
+            </button>
+            <button type="button" onClick={() => void compartir()} className="cat-etiqueta flex-1 rounded-full border border-line py-3">
+              {copiado ? 'Link copiado' : 'Compartir'}
+            </button>
+          </div>
+
+          <ul className="space-y-2 border-t border-line pt-4 text-label text-muted">
+            <li>✓ Solo hay una: es original y no se repite.</li>
+            {separa ? (
+              <li>
+                ✓ Sepárala con {simbolo}
+                {separa}
+                {dias ? ` y completa el pago en ${dias} días.` : '.'}
+              </li>
+            ) : null}
+            <li>✓ Envíos a todo el Perú.</li>
+            <li className="text-caption">Código {p.codigo}</li>
+          </ul>
+
+          {parecidas.length > 0 && (
+            <div className="border-t border-line pt-4">
+              <p className="cat-etiqueta text-muted">También te puede gustar</p>
+              <ul className="sin-barra -mx-5 mt-3 flex gap-2.5 overflow-x-auto px-5 sm:-mx-8 sm:px-8">
+                {parecidas.map((otra) => (
+                  <li key={otra.codigo} className="w-24 shrink-0">
+                    <button type="button" onClick={() => onVer(otra)} className="block w-full text-left">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={otra.fotos[0]}
+                        alt={titulo(otra)}
+                        loading="lazy"
+                        decoding="async"
+                        className="aspect-3/4 w-full rounded-[--radius-card] bg-surface object-cover"
+                      />
+                      <span className="mt-1 block truncate text-caption">
+                        {simbolo}
+                        {otra.precio}
+                        {otra.talla ? ` · ${otra.talla}` : ''}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <button type="button" onClick={onCerrar} className="cat-etiqueta py-2 text-muted sm:hidden">
             Seguir viendo
           </button>
         </div>

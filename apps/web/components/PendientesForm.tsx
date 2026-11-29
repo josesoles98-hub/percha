@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseMoneyToCents } from '@percha/core';
 
 import { TIPOS_PRENDA } from '@/lib/data/agente';
+import { urlMediana } from '@/lib/fotos';
 import { firmarFotos, type Catalogos } from '@/lib/data/inventory';
 import { actualizarPrenda, crearMarca } from '@/lib/data/mutations';
 import { createClient } from '@/lib/supabase/client';
@@ -14,7 +15,8 @@ import { useToast, vibrar } from './Toast';
 interface Pendiente {
   id: string;
   code: string;
-  fotos: Array<{ position: number; url: string | null }>;
+  /** `url` = foto normal (grande); `mini` = copia mediana, liviana, para las miniaturas. */
+  fotos: Array<{ position: number; url: string | null; mini: string | null }>;
   priceCents: number;
   sizeId: string | null;
   brandId: string | null;
@@ -116,7 +118,7 @@ export function PendientesForm({
     // Las más nuevas primero: son las que los clientes están pidiendo.
     let consulta = supabase
       .from('items')
-      .select('id, code, created_at, price_cents, size_id, brand_id, ai_desc, item_photos(storage_path, position)')
+      .select('id, code, created_at, price_cents, size_id, brand_id, ai_desc, item_photos(storage_path, position, thumb_path)')
       .eq('store_id', storeId)
       .eq('status', 'available')
       .or(FALTA_ALGO)
@@ -156,10 +158,19 @@ export function PendientesForm({
 
     const pendientes: Pendiente[] = nuevas.map((fila) => {
       idsVistos.current.add(fila.id as string);
-      const fotos = ((fila.item_photos as Array<{ storage_path: string; position: number }> | null) ?? [])
+      const fotos = (
+        (fila.item_photos as Array<{ storage_path: string; position: number; thumb_path: string | null }> | null) ?? []
+      )
         .slice()
         .sort((a, b) => a.position - b.position)
-        .map((f) => ({ position: f.position, url: urls.get(f.storage_path) ?? null }));
+        .map((f) => {
+          const url = urls.get(f.storage_path) ?? null;
+          return {
+            position: f.position,
+            url,
+            mini: urlMediana(f.thumb_path && f.thumb_path !== 'x' ? f.thumb_path : null) ?? url,
+          };
+        });
       return {
         id: fila.id as string,
         code: fila.code as string,
@@ -200,6 +211,31 @@ export function PendientesForm({
     cargandoRef.current = false;
     void cargarMas();
   }
+
+  // Mientras se llena una prenda, el navegador ya va bajando las fotos de las
+  // siguientes: al tocar "Guardar y siguiente" la foto aparece al instante en
+  // vez de quedarse en gris un segundo.
+  const precargadas = useRef<Map<string, HTMLImageElement>>(new Map());
+  const proximas = cola
+    .slice(1, 4)
+    .map((p) => p.fotos[0]?.url)
+    .filter((u): u is string => Boolean(u));
+  const claveProximas = proximas.join('|');
+  useEffect(() => {
+    for (const url of proximas) {
+      if (precargadas.current.has(url)) continue;
+      const imagen = new Image();
+      imagen.decoding = 'async';
+      imagen.src = url;
+      precargadas.current.set(url, imagen);
+    }
+    // Solo se guardan las últimas: no acumular cientos de fotos en memoria.
+    while (precargadas.current.size > 12) {
+      const primera = precargadas.current.keys().next().value;
+      if (primera === undefined) break;
+      precargadas.current.delete(primera);
+    }
+  }, [claveProximas]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const actual = cola[0] ?? null;
   const sugerida = actual && !actual.brandId ? marcaSugerida(actual.aiDesc, marcas) : null;
@@ -421,6 +457,8 @@ export function PendientesForm({
   }
 
   const principal = actual.fotos[fotoVista]?.url ?? null;
+  // La copia liviana (ya en caché) se ve de fondo mientras llega la grande.
+  const fondo = actual.fotos[fotoVista]?.mini ?? null;
 
   return (
     <div className="mx-auto max-w-3xl px-4 pb-24 pt-safe">
@@ -428,10 +466,20 @@ export function PendientesForm({
       {filtroTipo}
       <div className="mt-3 gap-6 md:grid md:grid-cols-2">
         <div>
-          <div className="flex h-[42dvh] w-full items-center justify-center overflow-hidden rounded-[--radius-card] bg-line md:h-[78dvh]">
+          <div
+            className="flex h-[42dvh] w-full items-center justify-center overflow-hidden rounded-[--radius-card] bg-line bg-contain bg-center bg-no-repeat md:h-[78dvh]"
+            style={fondo && fondo !== principal ? { backgroundImage: `url("${fondo}")` } : undefined}
+          >
             {principal ? (
               // eslint-disable-next-line @next/next/no-img-element -- URL firmada de Storage
-              <img src={principal} alt={`Foto ${fotoVista + 1} de ${actual.code}`} className="size-full object-contain" />
+              <img
+                key={principal}
+                src={principal}
+                alt={`Foto ${fotoVista + 1} de ${actual.code}`}
+                decoding="async"
+                fetchPriority="high"
+                className="size-full object-contain"
+              />
             ) : (
               <span className="text-label text-muted">Sin foto</span>
             )}
@@ -448,9 +496,9 @@ export function PendientesForm({
                     indice === fotoVista ? 'border-accent' : 'border-transparent'
                   }`}
                 >
-                  {foto.url && (
-                    // eslint-disable-next-line @next/next/no-img-element -- URL firmada de Storage
-                    <img src={foto.url} alt="" className="size-full object-cover" />
+                  {foto.mini && (
+                    // eslint-disable-next-line @next/next/no-img-element -- copia mediana pública
+                    <img src={foto.mini} alt="" decoding="async" className="size-full object-cover" />
                   )}
                 </button>
               ))}

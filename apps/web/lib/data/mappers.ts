@@ -33,6 +33,8 @@ export interface ItemRow {
   days_left: number | null;
   customer_id: string | null;
   con_modelo?: boolean | null;
+  ai_tipo?: string | null;
+  ai_desc?: string | null;
   sold_at: string | null;
   sold_price_cents: number | null;
   share_count: number;
@@ -50,6 +52,9 @@ export interface ItemRow {
     position: number;
     blurhash: string | null;
     status: ItemPhoto['status'];
+    thumb?: string | null;
+    width?: number | null;
+    height?: number | null;
   }> | null;
 }
 
@@ -83,6 +88,8 @@ export function mapItem(row: ItemRow): Item {
     daysLeft: row.days_left,
     customerId: row.customer_id,
     conModelo: row.con_modelo ?? false,
+    aiTipo: row.ai_tipo ?? null,
+    aiDesc: row.ai_desc ?? null,
     soldAt: row.sold_at,
     soldPriceCents: row.sold_price_cents,
     shareCount: row.share_count,
@@ -93,6 +100,9 @@ export function mapItem(row: ItemRow): Item {
       position: p.position,
       blurhash: p.blurhash,
       status: p.status,
+      thumb: p.thumb ?? null,
+      width: p.width ?? null,
+      height: p.height ?? null,
     })),
   };
 }
@@ -133,7 +143,7 @@ export const ITEM_COLUMNS = `
   status, effective_status,
   brand_id, size_id, category_id, color_id, gender,
   reserved_at, reserve_expires_at, reserved_for_name, reserved_for_phone,
-  reserved_deposit_cents, days_left, customer_id, con_modelo,
+  reserved_deposit_cents, days_left, customer_id, con_modelo, ai_tipo, ai_desc,
   sold_at, sold_price_cents, share_count,
   created_by, created_at, updated_at,
   brand_name, size_label, category_name, category_emoji, color_name, color_hex,

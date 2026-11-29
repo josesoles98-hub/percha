@@ -10,6 +10,7 @@ import {
   prepararFotoHd,
   rutaFoto,
   rutaFotoHd,
+  selloDeSubida,
 } from '@/lib/photos/prepare';
 
 export type EstadoFoto = 'preparando' | 'subiendo' | 'lista' | 'error';
@@ -149,6 +150,9 @@ export function usePhotoUploads(
   // pisar el estado de la que está ahora en ese hueco.
   const versionRef = useRef<Map<number, number>>(new Map());
   const contadorRef = useRef(0);
+  // Sello del nombre de archivo de cada posición (el mismo para la copia
+  // normal y la HD de una misma foto). Ver `selloDeSubida`.
+  const selloRef = useRef<Map<number, string>>(new Map());
 
   // Liberar las URLs locales al desmontar evita una fuga de memoria que se
   // nota tras cargar 20 prendas seguidas sin recargar la página.
@@ -182,7 +186,7 @@ export function usePhotoUploads(
           const preparada = await prepararFotoHd(jpeg, await leerLadoHd(storeId));
           if (!vigente()) return null;
 
-          const path = rutaFotoHd(storeId, itemId, position);
+          const path = rutaFotoHd(storeId, itemId, position, selloRef.current.get(position));
           const { error } = await createClient()
             .storage.from('item-photos')
             .upload(path, preparada.blob, { contentType: 'image/jpeg', upsert: true });
@@ -236,14 +240,18 @@ export function usePhotoUploads(
           bytes: preparada.bytes,
         });
 
-        const path = rutaFoto(storeId, itemId, position);
+        // Nombre nuevo en cada subida: reemplazar una foto no debe pisar el
+        // archivo de otra posición (el orden puede haberse cambiado después).
+        const sello = selloDeSubida();
+        selloRef.current.set(position, sello);
+        const path = rutaFoto(storeId, itemId, position, sello);
         const supabase = createClient();
 
         const { error } = await supabase.storage
           .from('item-photos')
           .upload(path, preparada.blob, {
             contentType: 'image/jpeg',
-            upsert: true, // reemplazar si el usuario cambia de foto
+            upsert: true, // un reintento de la misma subida reescribe su propio archivo
           });
 
         if (error) throw error;
@@ -309,6 +317,7 @@ export function usePhotoUploads(
     archivosRef.current.delete(position);
     jpegRef.current.delete(position);
     versionRef.current.delete(position);
+    selloRef.current.delete(position);
   }, []);
 
   const reintentar = useCallback(

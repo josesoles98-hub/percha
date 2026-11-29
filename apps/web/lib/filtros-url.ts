@@ -44,6 +44,8 @@ export function filtrosDesdeParams(params: ParamsPlanos): Filtros {
     precioMax: aCentavos(primero(params.max)),
     nuevas: primero(params.nuevas) === '1',
     conModelo: primero(params.modelo) === '1',
+    tipo: primero(params.tipo)?.replace(/[^a-z]/g, '').slice(0, 20) || null,
+    porCompletar: primero(params.faltan) === '1',
     orden: orden && ORDENES.includes(orden) ? (orden as Orden) : 'recientes',
   };
 }
@@ -63,6 +65,8 @@ export function paramsDesdeFiltros(filtros: Filtros): URLSearchParams {
   if (typeof filtros.precioMax === 'number') params.set('max', String(filtros.precioMax / 100));
   if (filtros.nuevas) params.set('nuevas', '1');
   if (filtros.conModelo) params.set('modelo', '1');
+  if (filtros.tipo) params.set('tipo', filtros.tipo);
+  if (filtros.porCompletar) params.set('faltan', '1');
   if (filtros.orden && filtros.orden !== 'recientes') params.set('orden', filtros.orden);
 
   return params;
@@ -80,6 +84,8 @@ export function contarFiltrosActivos(filtros: Filtros): number {
   if (typeof filtros.precioMin === 'number' || typeof filtros.precioMax === 'number') total += 1;
   if (filtros.nuevas) total += 1;
   if (filtros.conModelo) total += 1;
+  if (filtros.tipo) total += 1;
+  if (filtros.porCompletar) total += 1;
   return total;
 }
 

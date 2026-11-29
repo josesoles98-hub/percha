@@ -34,6 +34,9 @@ export function ItemCard({
       : null;
 
   const subtitulo = [item.brandName, item.sizeLabel].filter(Boolean).join(' · ');
+  // 'PR-000738' → '738': lo justo para ubicar la prenda sin llenar la tarjeta.
+  const codigoCorto = item.code.replace(/^[A-Za-z]+-0*/, '');
+  const sinPrecio = item.priceCents === 0 && item.effectiveStatus === 'available';
 
   const contenido = (
     <>
@@ -79,10 +82,17 @@ export function ItemCard({
       </div>
 
       <div className="p-2.5">
-        <p className="font-semibold tabular-nums">
-          {formatMoney(item.priceCents, { symbol: simbolo })}
+        <p className="flex items-baseline justify-between gap-2">
+          {sinPrecio ? (
+            <span className="rounded-full bg-status-reserved/15 px-2 py-0.5 text-caption font-medium text-ink">
+              Sin precio
+            </span>
+          ) : (
+            <span className="font-semibold tabular-nums">{formatMoney(item.priceCents, { symbol: simbolo })}</span>
+          )}
+          <span className="shrink-0 text-caption tabular-nums text-muted">#{codigoCorto}</span>
         </p>
-        {subtitulo && <p className="truncate text-caption text-muted">{subtitulo}</p>}
+        <p className="truncate text-caption text-muted">{subtitulo || (item.sizeId ? '\u00a0' : 'Sin talla')}</p>
       </div>
 
       {reserva && !reserva.expired && (

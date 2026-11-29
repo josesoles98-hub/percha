@@ -7,6 +7,7 @@ import {
   type StoreSettings,
 } from '@percha/core';
 
+import { fotoPortada, urlMediana } from '../fotos';
 import { compararTallas } from '../tallas';
 import { ITEM_COLUMNS, mapItem, type ItemRow } from './mappers';
 
@@ -49,6 +50,10 @@ export interface Filtros {
   nuevas?: boolean;
   /** Solo las que tienen foto con modelo. */
   conModelo?: boolean;
+  /** Tipo de prenda que vio la IA ('polera', 'casaca'…); 'otro' = sin tipo. */
+  tipo?: string | null;
+  /** Solo las disponibles a las que les falta precio o talla. */
+  porCompletar?: boolean;
   orden?: Orden;
 }
 
@@ -100,6 +105,8 @@ export async function listarPrendas(
     precioMax,
     nuevas,
     conModelo,
+    tipo,
+    porCompletar,
     orden = 'recientes',
   } = filtros;
 
@@ -116,6 +123,13 @@ export async function listarPrendas(
   if (typeof precioMax === 'number') query = query.lte('price_cents', precioMax);
 
   if (conModelo) query = query.eq('con_modelo', true);
+
+  if (tipo === 'otro') query = query.or('ai_tipo.is.null,ai_tipo.eq.otro');
+  else if (tipo) query = query.eq('ai_tipo', limpiarParaOr(tipo));
+
+  if (porCompletar) {
+    query = query.eq('effective_status', 'available').or('price_cents.eq.0,size_id.is.null');
+  }
 
   if (nuevas) {
     const hace7dias = new Date();
@@ -142,16 +156,23 @@ export async function listarPrendas(
     if (intent.sizeLabel) condiciones.push(`size_label.ilike.${limpiarParaOr(intent.sizeLabel)}`);
 
     if (intent.text) {
-      const texto = limpiarParaOr(intent.text);
-      if (texto) {
-        condiciones.push(
-          `name.ilike.*${texto}*`,
-          `brand_name.ilike.*${texto}*`,
-          `category_name.ilike.*${texto}*`,
-          `color_name.ilike.*${texto}*`,
-          `description.ilike.*${texto}*`,
-        );
-      }
+      // Cada palabra tiene que aparecer en algún dato de la prenda, incluida
+      // la descripción que la IA sacó de la foto: así "polera gris nike"
+      // encuentra la polera aunque nadie le haya escrito nombre ni color.
+      const palabras = limpiarParaOr(intent.text).split(/\s+/).filter(Boolean).slice(0, 6);
+      const porPalabra = palabras.map((palabra) =>
+        [
+          `name.ilike.*${palabra}*`,
+          `brand_name.ilike.*${palabra}*`,
+          `category_name.ilike.*${palabra}*`,
+          `color_name.ilike.*${palabra}*`,
+          `description.ilike.*${palabra}*`,
+          `ai_desc.ilike.*${palabra}*`,
+          `size_label.ilike.${palabra}`,
+        ].join(','),
+      );
+      if (porPalabra.length === 1) condiciones.push(porPalabra[0]!);
+      else if (porPalabra.length > 1) condiciones.push(`and(${porPalabra.map((c) => `or(${c})`).join(',')})`);
     }
 
     if (condiciones.length > 0) query = query.or(condiciones.join(','));
@@ -256,6 +277,62 @@ export async function getCatalogos(
     categories: (categories.data ?? []).map((c) => ({ id: c.id, name: c.name, emoji: c.emoji })),
     colors: (colors.data ?? []).map((c) => ({ id: c.id, name: c.name, hex: c.hex })),
   };
+}
+
+/** Resumen del inventario por tipo de prenda (pestañas con su conteo). */
+export interface ResumenTipo {
+  tipo: string;
+  total: number;
+  disponibles: number;
+  reservadas: number;
+  vendidas: number;
+  porCompletar: number;
+  conModelo: number;
+}
+
+export async function resumenPorTipo(supabase: SupabaseClient, storeId: string): Promise<ResumenTipo[]> {
+  const { data, error } = await supabase.rpc('inventario_por_tipo', { p_store_id: storeId });
+  if (error || !data) return [];
+  return (data as Array<Record<string, unknown>>).map((f) => ({
+    tipo: f.tipo as string,
+    total: Number(f.total ?? 0),
+    disponibles: Number(f.disponibles ?? 0),
+    reservadas: Number(f.reservadas ?? 0),
+    vendidas: Number(f.vendidas ?? 0),
+    porCompletar: Number(f.por_completar ?? 0),
+    conModelo: Number(f.con_modelo ?? 0),
+  }));
+}
+
+/**
+ * URL de la foto principal de cada prenda, por id de prenda.
+ *
+ * Usa la copia mediana pública (liviana, con caché) y solo firma la foto
+ * normal de las prendas que todavía no tienen esa copia.
+ */
+export async function urlsDePortada(
+  supabase: SupabaseClient,
+  items: ReadonlyArray<Pick<Item, 'id' | 'photos'>>,
+): Promise<Record<string, string>> {
+  const urls: Record<string, string> = {};
+  const porFirmar = new Map<string, string>();
+
+  for (const item of items) {
+    const foto = fotoPortada(item);
+    if (!foto) continue;
+    const mediana = urlMediana(foto.thumb);
+    if (mediana) urls[item.id] = mediana;
+    else porFirmar.set(foto.path, item.id);
+  }
+
+  if (porFirmar.size > 0) {
+    const firmadas = await firmarFotos(supabase, [...porFirmar.keys()]);
+    for (const [ruta, url] of firmadas) {
+      const id = porFirmar.get(ruta);
+      if (id) urls[id] = url;
+    }
+  }
+  return urls;
 }
 
 /**
