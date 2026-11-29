@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseMoneyToCents } from '@percha/core';
 
 import { TIPOS_PRENDA } from '@/lib/data/agente';
+import { interpretarEntrada } from '@/lib/entrada-rapida';
 import { urlMediana } from '@/lib/fotos';
 import { firmarFotos, type Catalogos } from '@/lib/data/inventory';
 import { actualizarPrenda, crearMarca } from '@/lib/data/mutations';
@@ -94,6 +95,9 @@ export function PendientesForm({
   const cargandoRef = useRef(false);
   const idsVistos = useRef<Set<string>>(new Set());
   const precioRef = useRef<HTMLInputElement>(null);
+  // "Todo junto": marca, talla y precio en una sola línea ("Nike M 45").
+  const [rapido, setRapido] = useState('');
+  const rapidoRef = useRef<HTMLInputElement>(null);
   const mostrarRef = useRef(mostrar);
   mostrarRef.current = mostrar;
 
@@ -247,6 +251,7 @@ export function PendientesForm({
   if ((actual?.id ?? null) !== preparada) {
     setPreparada(actual?.id ?? null);
     setFotoVista(0);
+    setRapido('');
     setSizeId(actual?.sizeId ?? null);
     setPrecio(actual?.priceCents ? String(actual.priceCents / 100) : '');
     setMarca(
@@ -256,14 +261,24 @@ export function PendientesForm({
     );
   }
 
-  // El cursor queda en el precio.
+  // El cursor queda en "Todo junto".
   useEffect(() => {
-    // En la computadora el cursor queda en el precio; en el celular no, porque
-    // el teclado taparía la foto y las tallas.
+    // En la computadora el cursor queda en "Todo junto" para escribir de
+    // corrido; en el celular no, porque el teclado taparía la foto.
     if (actual && window.matchMedia('(pointer: fine)').matches) {
-      precioRef.current?.focus({ preventScroll: true });
+      rapidoRef.current?.focus({ preventScroll: true });
     }
   }, [actual?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lo escrito en "Todo junto" llena marca, talla y precio al instante.
+  const lectura = interpretarEntrada(rapido, catalogos.sizes, marcas);
+  function escribirRapido(texto: string) {
+    setRapido(texto);
+    const l = interpretarEntrada(texto, catalogos.sizes, marcas);
+    if (l.marca) setMarca(l.marca);
+    if (l.talla) setSizeId(l.talla.id);
+    if (l.precio) setPrecio(l.precio);
+  }
 
   const priceCents = parseMoneyToCents(precio);
   const puedeGuardar = actual !== null && priceCents !== null && priceCents > 0 && sizeId !== null && !guardando;
@@ -511,6 +526,47 @@ export function PendientesForm({
             {actual.code} · {actual.fotos.length} {actual.fotos.length === 1 ? 'foto' : 'fotos'}
           </p>
           {actual.aiDesc && <p className="-mt-2 text-caption text-muted">🤖 {actual.aiDesc}</p>}
+
+          <div className="space-y-2 rounded-[--radius-card] border-2 border-accent/40 bg-accent-soft/40 p-3">
+            <label htmlFor="rapido" className="block text-label font-semibold">
+              ⚡ Escribe todo junto: marca, talla y precio
+            </label>
+            <input
+              id="rapido"
+              ref={rapidoRef}
+              value={rapido}
+              onChange={(e) => escribirRapido(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                if (puedeGuardar) void guardar();
+                else mostrar(sizeId === null ? 'Falta la talla' : 'Falta el precio');
+              }}
+              placeholder="Ej: Nike M 45"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              enterKeyHint="done"
+              className="w-full rounded-[--radius-control] border border-line bg-bg px-3 py-3 text-lg outline-none focus:border-accent"
+            />
+            <p className="flex flex-wrap gap-x-3 gap-y-1 text-caption" aria-live="polite">
+              <span className={marca.trim() ? '' : 'text-muted'}>
+                Marca: <strong>{marca.trim() || '—'}</strong>
+                {lectura.marca && lectura.marcaNueva && <span className="text-muted"> (nueva)</span>}
+              </span>
+              <span className={sizeId ? '' : 'text-status-sold'}>
+                Talla: <strong>{catalogos.sizes.find((t) => t.id === sizeId)?.label ?? 'falta'}</strong>
+              </span>
+              <span className={priceCents && priceCents > 0 ? '' : 'text-status-sold'}>
+                Precio:{' '}
+                <strong>
+                  {priceCents && priceCents > 0 ? `${simbolo}${priceCents / 100}` : 'falta'}
+                </strong>
+              </span>
+            </p>
+            <p className="text-caption text-muted">Enter = guardar y pasar a la siguiente.</p>
+          </div>
 
           <div className="space-y-2">
             <label htmlFor="marca" className="text-label font-medium">
