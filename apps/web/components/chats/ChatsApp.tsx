@@ -3,14 +3,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Tarjeta } from "@/components/agente/AgenteBandeja";
+import { Comentarios } from "@/components/chats/Comentarios";
 import { aBorrador, accionAgente, type Borrador } from "@/lib/data/agente";
 import {
   enviarMensaje,
   listarChats,
+  listarComentarios,
   mensajesDeChat,
   pedirAlAgente,
   RESPUESTAS_RAPIDAS,
   type ChatResumen,
+  type ComentarioAnuncio,
   type MensajeDeChat,
 } from "@/lib/data/chats";
 import { createClient } from "@/lib/supabase/client";
@@ -18,6 +21,7 @@ import { createClient } from "@/lib/supabase/client";
 /** Cada cuánto se refresca mientras la pantalla está a la vista. */
 const CADA_LISTA_MS = 5000;
 const CADA_CHAT_MS = 3000;
+const CADA_COMENTARIOS_MS = 15000;
 
 function hora(fecha: number | string) {
   const d = new Date(fecha);
@@ -59,6 +63,21 @@ export function ChatsApp({ storeId }: { storeId: string }) {
   const [abierto, setAbierto] = useState<ChatResumen | null>(null);
   const [filtro, setFiltro] = useState<"responder" | "todos">("responder");
   const [busqueda, setBusqueda] = useState("");
+  const [vista, setVista] = useState<"chats" | "comentarios">("chats");
+  const [comentarios, setComentarios] = useState<{
+    lista: ComentarioAnuncio[];
+    conectado: boolean;
+    activo: boolean;
+  } | null>(null);
+
+  useCadaRato(
+    () => {
+      listarComentarios(supabase)
+        .then((r) => setComentarios({ lista: r.comentarios, conectado: r.conectado, activo: r.activo }))
+        .catch(() => {});
+    },
+    CADA_COMENTARIOS_MS,
+  );
 
   useCadaRato(
     () => {
@@ -119,6 +138,7 @@ export function ChatsApp({ storeId }: { storeId: string }) {
     return filtro === "todos" || c.deCliente;
   });
   const porResponder = (chats ?? []).filter((c) => c.deCliente).length;
+  const comentariosPendientes = comentarios?.lista.length ?? 0;
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-2xl flex-col bg-bg pt-safe">
@@ -131,13 +151,32 @@ export function ChatsApp({ storeId }: { storeId: string }) {
             {error ? "⚠️ Sin conexión" : chats ? "🟢 En vivo" : "Cargando…"}
           </span>
         </div>
-        <input
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar nombre o número…"
-          className="mt-3 w-full rounded-full border border-line bg-surface px-4 py-2 text-label outline-none focus:border-accent"
-        />
-        {!texto && (
+        <div className="mt-3 grid grid-cols-2 rounded-full border border-line bg-surface p-1 text-label">
+          {(
+            [
+              ["chats", "💬 Chats"],
+              ["comentarios", `📣 Comentarios${comentariosPendientes ? ` (${comentariosPendientes})` : ""}`],
+            ] as const
+          ).map(([valor, etiqueta]) => (
+            <button
+              key={valor}
+              type="button"
+              onClick={() => setVista(valor)}
+              className={`tap rounded-full py-1.5 ${vista === valor ? "bg-[#16a34a] font-semibold text-white" : ""}`}
+            >
+              {etiqueta}
+            </button>
+          ))}
+        </div>
+        {vista === "chats" && (
+          <input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar nombre o número…"
+            className="mt-3 w-full rounded-full border border-line bg-surface px-4 py-2 text-label outline-none focus:border-accent"
+          />
+        )}
+        {vista === "chats" && !texto && (
           <div className="mt-2 flex gap-2">
             {(
               [
@@ -160,14 +199,23 @@ export function ChatsApp({ storeId }: { storeId: string }) {
         )}
       </header>
 
-      {error && !chats && <p className="p-4 text-label text-status-sold">{error}</p>}
-      {chats && visibles.length === 0 && (
+      {vista === "comentarios" && (
+        <Comentarios
+          comentarios={comentarios?.lista ?? null}
+          conectado={comentarios?.conectado ?? false}
+          activo={comentarios?.activo ?? false}
+          onCambio={(id) => setComentarios((c) => (c ? { ...c, lista: c.lista.filter((x) => x.id !== id) } : c))}
+        />
+      )}
+
+      {vista === "chats" && error && !chats && <p className="p-4 text-label text-status-sold">{error}</p>}
+      {vista === "chats" && chats && visibles.length === 0 && (
         <p className="p-6 text-center text-label text-muted">
           {texto ? "No encontré ese chat." : filtro === "responder" ? "🎉 No hay chats por responder." : "Sin chats."}
         </p>
       )}
 
-      <ul className="flex-1 pb-safe">
+      <ul className={`flex-1 pb-safe ${vista === "chats" ? "" : "hidden"}`}>
         {visibles.map((c) => (
           <li key={c.id}>
             <button

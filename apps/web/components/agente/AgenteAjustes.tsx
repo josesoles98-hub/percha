@@ -142,6 +142,31 @@ export function AgenteAjustes({
         />
       </section>
 
+      <section className="rounded-[--radius-card] border border-line bg-surface p-4">
+        <label className="tap flex items-center justify-between gap-4">
+          <span>
+            <span className="block font-medium">Comentarios de anuncios 📣</span>
+            <span className="text-caption text-muted">
+              Cada 2 minutos lee los comentarios de tus anuncios de Facebook e Instagram y te deja la
+              respuesta pública y el mensaje privado listos en Chats → Comentarios. Nada sale sin tu OK.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={a.comentariosActivo}
+            onChange={(e) => cambiar('comentariosActivo', e.target.checked)}
+            className="size-6 shrink-0 accent-[--color-accent]"
+          />
+        </label>
+        <h3 className="mb-1 mt-4 text-label font-medium">Cómo responder los comentarios</h3>
+        <textarea
+          value={a.comentariosReglas}
+          onChange={(e) => cambiar('comentariosReglas', e.target.value)}
+          rows={14}
+          className="w-full rounded-[--radius-control] border border-line bg-bg px-3 py-2 font-mono text-caption outline-none focus:border-accent"
+        />
+      </section>
+
       <section>
         <h2 className="mb-2 font-medium">Inteligencia</h2>
         <div className="grid grid-cols-3 gap-2">
@@ -170,6 +195,28 @@ export function AgenteAjustes({
               ['hlPipelineId', 'Embudo de reservas (pipeline ID)'],
               ['hlStageReservo', 'Etapa "Reservó (S/10)"'],
               ['hlStagePagoSaldo', 'Etapa "Pagó saldo"'],
+            ] as const
+          ).map(([clave, etiqueta]) => (
+            <label key={clave} className="block">
+              <span className="mb-1 block text-caption text-muted">{etiqueta}</span>
+              <input
+                value={a[clave]}
+                onChange={(e) => cambiar(clave, e.target.value)}
+                className="w-full rounded-[--radius-control] border border-line bg-bg px-3 py-2 font-mono text-caption outline-none focus:border-accent"
+              />
+            </label>
+          ))}
+        </div>
+      </details>
+
+      <details className="rounded-[--radius-card] border border-line bg-surface p-4">
+        <summary className="tap cursor-pointer text-label font-medium">Conexión con Meta</summary>
+        <div className="mt-3 space-y-3">
+          {(
+            [
+              ['metaPageId', 'Página de Facebook (ID)'],
+              ['metaIgUserId', 'Instagram (ID)'],
+              ['metaAdAccountId', 'Cuenta publicitaria (ID, vacío = la primera)'],
             ] as const
           ).map(([clave, etiqueta]) => (
             <label key={clave} className="block">

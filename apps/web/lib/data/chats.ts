@@ -120,3 +120,35 @@ export const RESPUESTAS_RAPIDAS: Array<{ etiqueta: string; texto: string }> = [
   },
   { etiqueta: '🚚 Días de envío', texto: 'Enviamos todos los martes y sábados por Shalom 📦' },
 ];
+
+// ── Comentarios de los anuncios (Meta) ─────────────────────────────────
+
+export interface ComentarioAnuncio {
+  id: string;
+  platform: 'facebook' | 'instagram';
+  ad_name: string | null;
+  author_name: string | null;
+  message: string;
+  commented_at: string;
+  /** false: el agente sugiere no responder (etiquetas, spam, quejas). */
+  responder: boolean;
+  public_reply: string | null;
+  private_message: string | null;
+  note: string | null;
+  status: 'nuevo' | 'pending' | 'error';
+  error: string | null;
+}
+
+export function listarComentarios(supabase: SupabaseClient) {
+  return llamar<{ comentarios: ComentarioAnuncio[]; conectado: boolean; activo: boolean }>(supabase, {
+    tipo: 'comentarios',
+  });
+}
+
+export function enviarComentario(supabase: SupabaseClient, id: string, publica: string, privado: string) {
+  return llamar<{ ok: true; aviso?: string | null }>(supabase, { tipo: 'comentario_enviar', id, publica, privado });
+}
+
+export function descartarComentario(supabase: SupabaseClient, id: string) {
+  return llamar<{ ok: true }>(supabase, { tipo: 'comentario_descartar', id });
+}

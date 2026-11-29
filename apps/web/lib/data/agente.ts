@@ -77,6 +77,12 @@ export interface AjustesAgente {
   promoMinSoles: number;
   /** Envía solo los mensajes simples; lo demás sigue esperando aprobación. */
   autoReply: boolean;
+  /** Agente de comentarios de los anuncios de Meta. */
+  comentariosActivo: boolean;
+  comentariosReglas: string;
+  metaPageId: string;
+  metaIgUserId: string;
+  metaAdAccountId: string;
 }
 
 export interface AjustesCatalogo {
@@ -202,6 +208,11 @@ export async function getAjustesAgente(
     promoDay: data.promo_day ?? 10,
     promoMinSoles: data.promo_min_soles ?? 25,
     autoReply: data.auto_reply ?? false,
+    comentariosActivo: data.comentarios_activo ?? false,
+    comentariosReglas: data.comentarios_reglas ?? '',
+    metaPageId: data.meta_page_id ?? '',
+    metaIgUserId: data.meta_ig_user_id ?? '',
+    metaAdAccountId: data.meta_ad_account_id ?? '',
   };
 }
 
@@ -225,6 +236,11 @@ export async function guardarAjustesAgente(
     promo_day: Math.min(60, Math.max(1, Math.round(ajustes.promoDay) || 10)),
     promo_min_soles: Math.max(0, Math.round(ajustes.promoMinSoles) || 0),
     auto_reply: ajustes.autoReply,
+    comentarios_activo: ajustes.comentariosActivo,
+    comentarios_reglas: ajustes.comentariosReglas,
+    meta_page_id: limpio(ajustes.metaPageId),
+    meta_ig_user_id: limpio(ajustes.metaIgUserId),
+    meta_ad_account_id: limpio(ajustes.metaAdAccountId.replace(/^act_/, '')),
     updated_at: new Date().toISOString(),
   });
   return error ? { ok: false as const, error: error.message } : { ok: true as const };

@@ -31,6 +31,11 @@ export default async function AgenteAjustesPage() {
     promoDay: 10,
     promoMinSoles: 25,
     autoReply: false,
+    comentariosActivo: false,
+    comentariosReglas: '',
+    metaPageId: '',
+    metaIgUserId: '',
+    metaAdAccountId: '',
     ...(esAvClub
       ? HIGHLEVEL_AV_CLUB
       : { hlLocationId: '', hlPipelineId: '', hlStageReservo: '', hlStagePagoSaldo: '' }),

@@ -15,6 +15,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 import { enviarWhatsApp, HighLevelError, marcarLeido, mensajesDelChat, chatsRecientes } from '../_shared/highlevel.ts';
+import { hayLlaveDeMeta, mensajePrivado, MetaError, responderComentario } from '../_shared/meta.ts';
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
@@ -34,7 +35,10 @@ type Peticion =
   | { tipo: 'lista' }
   | { tipo: 'mensajes'; conversationId: string }
   | { tipo: 'enviar'; conversationId: string; contactId: string; texto: string }
-  | { tipo: 'sugerir'; conversationId: string; contactId: string; nombre?: string; telefono?: string | null };
+  | { tipo: 'sugerir'; conversationId: string; contactId: string; nombre?: string; telefono?: string | null }
+  | { tipo: 'comentarios' }
+  | { tipo: 'comentario_enviar'; id: string; publica: string; privado: string }
+  | { tipo: 'comentario_descartar'; id: string };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -53,7 +57,7 @@ Deno.serve(async (req) => {
 
   const { data: ajustes } = await admin
     .from('agent_settings')
-    .select('store_id, hl_location_id')
+    .select('store_id, hl_location_id, meta_page_id, meta_ig_user_id, comentarios_activo')
     .in('store_id', tiendas)
     .not('hl_location_id', 'is', null)
     .limit(1)
@@ -159,9 +163,77 @@ Deno.serve(async (req) => {
       return responder({ ok: true });
     }
 
+    // ── Comentarios de los anuncios (Meta) ─────────────────────────────
+    if (peticion.tipo === 'comentarios') {
+      const { data } = await admin
+        .from('ad_comments')
+        .select('id, platform, ad_name, author_name, message, commented_at, responder, public_reply, private_message, note, status, error')
+        .eq('store_id', ajustes.store_id)
+        .in('status', ['pending', 'error', 'nuevo'])
+        .order('commented_at', { ascending: false })
+        .limit(60);
+      return responder({
+        comentarios: data ?? [],
+        conectado: hayLlaveDeMeta(),
+        activo: ajustes.comentarios_activo,
+      });
+    }
+
+    if (peticion.tipo === 'comentario_enviar' || peticion.tipo === 'comentario_descartar') {
+      const { data: c } = await admin
+        .from('ad_comments')
+        .select('id, platform, comment_id, status')
+        .eq('store_id', ajustes.store_id)
+        .eq('id', peticion.id)
+        .maybeSingle();
+      if (!c) return responder({ error: 'No encontré ese comentario' }, 404);
+      if (c.status === 'sent') return responder({ ok: true });
+
+      if (peticion.tipo === 'comentario_descartar') {
+        await admin.from('ad_comments').update({ status: 'discarded', decided_at: new Date().toISOString() }).eq('id', c.id);
+        return responder({ ok: true });
+      }
+
+      if (!ajustes.meta_page_id) return responder({ error: 'Falta conectar la página de Facebook' }, 400);
+      const publica = (peticion.publica ?? '').trim();
+      const privado = (peticion.privado ?? '').trim();
+      if (!publica && !privado) return responder({ error: 'No hay nada que enviar' }, 400);
+
+      // Primero el DM (si falla, no se publica nada y se puede reintentar).
+      const avisos: string[] = [];
+      if (privado) {
+        try {
+          await mensajePrivado(c.platform, c.comment_id, privado, ajustes.meta_page_id, ajustes.meta_ig_user_id);
+        } catch (e) {
+          // Meta solo deja un DM por comentario: si ya se mandó, se sigue con la respuesta pública.
+          avisos.push(`El mensaje privado no salió: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+      if (publica) {
+        try {
+          await responderComentario(c.platform, c.comment_id, publica, ajustes.meta_page_id);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          await admin.from('ad_comments').update({ status: 'error', error: [...avisos, msg].join(' · ') }).eq('id', c.id);
+          return responder({ error: msg }, 502);
+        }
+      }
+      await admin
+        .from('ad_comments')
+        .update({
+          status: avisos.length && !publica ? 'error' : 'sent',
+          final_public: publica || null,
+          final_private: privado || null,
+          error: avisos.join(' · ') || null,
+          decided_at: new Date().toISOString(),
+        })
+        .eq('id', c.id);
+      return responder({ ok: true, aviso: avisos.join(' · ') || null });
+    }
+
     return responder({ error: 'Petición desconocida' }, 400);
   } catch (e) {
-    const status = e instanceof HighLevelError ? 502 : 500;
+    const status = e instanceof HighLevelError || e instanceof MetaError ? 502 : 500;
     return responder({ error: e instanceof Error ? e.message : String(e) }, status);
   }
 });
