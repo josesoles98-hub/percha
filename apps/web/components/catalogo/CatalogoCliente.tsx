@@ -410,6 +410,23 @@ export function CatalogoCliente({
   const packsALaVista = nivelPack === 'todos' ? packsVivos : packsVivos.filter((p) => p.nivel === nivelPack);
   const packDesde = packsVivos.length > 0 ? Math.min(...packsVivos.map((p) => p.precio)) : null;
 
+  // Fotos para la puerta de «todo el stock»: cuatro prendas de tipos distintos, con modelo si hay.
+  const fotosStock = useMemo(() => {
+    const vistos = new Set<string>();
+    const elegidas: string[] = [];
+    for (const grupo of [prendas.filter((p) => p.modelo), prendas]) {
+      for (const p of grupo) {
+        const foto = p.fotos[0];
+        const clave = p.tipo ?? p.codigo;
+        if (!foto || vistos.has(clave) || elegidas.includes(foto)) continue;
+        vistos.add(clave);
+        elegidas.push(foto);
+        if (elegidas.length === 4) return elegidas;
+      }
+    }
+    return elegidas;
+  }, [prendas]);
+
   // Todas las tallas del stock, con cuántas prendas hay de cada una (sin importar el tipo).
   const stockPorTalla = useMemo(() => {
     const cuenta = new Map<string, number>();
@@ -461,21 +478,30 @@ export function CatalogoCliente({
             <button
               type="button"
               onClick={verPacks}
-              className="rounded-2xl bg-ink p-4 text-left text-bg transition-transform active:scale-[0.99]"
+              className="flex items-stretch gap-3.5 overflow-hidden rounded-2xl bg-ink text-left text-bg transition-transform active:scale-[0.99]"
             >
-              <span className="cat-etiqueta block text-[0.6875rem] opacity-80">
-                🎁 Packs · {packsVivos.length} disponibles
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={fotoDePack(packsVivos.find((p) => p.nivel === 'premium') ?? packsVivos[0]!)}
+                alt="Pack con tote bag de regalo"
+                className="w-[38%] shrink-0 object-cover"
+              />
+              <span className="block min-w-0 py-4 pr-4">
+                <span className="cat-etiqueta block text-[0.6875rem] opacity-80">
+                  🎁 Packs · {packsVivos.length} disponibles
+                </span>
+                <span className="cat-serif mt-1 block text-[1.4rem] leading-tight">
+                  Outfit completo{packDesde ? ` desde ${tienda.simbolo}${packDesde}` : ''}
+                </span>
+                <span className="mt-1.5 block text-label opacity-90">Tote bag de regalo + envío gratis</span>
+                <span className="cat-etiqueta mt-3 inline-block rounded-full bg-bg px-4 py-2 text-ink">Ver los packs →</span>
               </span>
-              <span className="cat-serif mt-1 block text-[1.5rem] leading-tight">
-                Outfit completo{packDesde ? ` desde ${tienda.simbolo}${packDesde}` : ''}
-              </span>
-              <span className="mt-1.5 block text-label opacity-90">Tote bag de regalo + envío gratis</span>
-              <span className="cat-etiqueta mt-3 inline-block rounded-full bg-bg px-4 py-2 text-ink">Ver los packs →</span>
             </button>
           )}
           <StockPorTalla
             total={prendas.length}
             tallas={stockPorTalla}
+            fotos={fotosStock}
             temporal={Boolean(cierre)}
             onElegir={verStock}
           />
@@ -641,6 +667,7 @@ export function CatalogoCliente({
                 titulo="¿Buscas otra prenda?"
                 total={prendas.length}
                 tallas={stockPorTalla}
+                fotos={fotosStock}
                 temporal={Boolean(cierre)}
                 onElegir={verStock}
               />
@@ -973,12 +1000,15 @@ function StockPorTalla({
   titulo = 'Todo el stock en tu talla',
   total,
   tallas,
+  fotos,
   temporal,
   onElegir,
 }: {
   titulo?: string;
   total: number;
   tallas: Array<{ talla: string; total: number }>;
+  /** Fotos de prendas reales para la cabecera del bloque. */
+  fotos: string[];
   temporal: boolean;
   onElegir: (talla: string | null) => void;
 }) {
@@ -986,9 +1016,23 @@ function StockPorTalla({
   const letras = tallas.filter((t) => rangoTalla(t.talla) < 100);
   const numeros = tallas.filter((t) => rangoTalla(t.talla) >= 100);
   return (
-    <div className="rounded-2xl border-2 border-ink bg-bg p-4 text-left">
+    <div className="overflow-hidden rounded-2xl border-2 border-ink bg-bg text-left">
+      {fotos.length > 0 && (
+        <button type="button" onClick={() => onElegir(null)} aria-label="Ver toda la ropa" className="relative block w-full">
+          <span className="grid" style={{ gridTemplateColumns: `repeat(${fotos.length}, minmax(0, 1fr))` }}>
+            {fotos.map((foto) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={foto} src={foto} alt="" loading="lazy" className="aspect-3/4 w-full object-cover" />
+            ))}
+          </span>
+          <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pb-2.5 pt-8 text-left">
+            <span className="cat-etiqueta text-[0.6875rem] text-white">👕 {total} prendas · todas las tallas</span>
+          </span>
+        </button>
+      )}
+     <div className="p-4">
       <p className="cat-etiqueta flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.6875rem] text-muted">
-        <span>👕 {total} prendas sueltas</span>
+        {fotos.length === 0 && <span>👕 {total} prendas sueltas</span>}
         {temporal && <span className="rounded-full bg-ink px-2 py-0.5 text-bg">Solo por 24 horas</span>}
       </p>
       <p className="cat-serif mt-1 text-[1.5rem] leading-tight">{titulo}</p>
@@ -1032,6 +1076,7 @@ function StockPorTalla({
       >
         Ver toda la ropa ({total}) →
       </button>
+     </div>
     </div>
   );
 }
