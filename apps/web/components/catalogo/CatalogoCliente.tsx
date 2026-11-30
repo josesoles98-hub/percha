@@ -500,9 +500,9 @@ export function CatalogoCliente({
       </nav>
 
       {mostrarPacksArriba && (
-        <section aria-label="Packs con envío gratis" className="mx-auto max-w-6xl pt-6">
+        <section aria-label="Packs con tote de regalo y envío gratis" className="mx-auto max-w-6xl pt-6">
           <div className="flex items-baseline justify-between gap-3 px-4">
-            <h2 className="cat-serif text-xl">Packs con envío gratis</h2>
+            <h2 className="cat-serif text-xl">Packs: tote de regalo + envío gratis</h2>
             <button type="button" onClick={verPacks} className="cat-etiqueta shrink-0 underline underline-offset-4">
               Ver los {packsVivos.length} →
             </button>
@@ -544,10 +544,23 @@ export function CatalogoCliente({
         {vista === 'packs' ? (
           <section aria-label="Packs">
             <div className="text-center">
-              <h2 className="cat-serif text-2xl">Packs armados</h2>
+              <h2 className="cat-serif text-2xl">Llévate el outfit completo</h2>
               <p className="mx-auto mt-1.5 max-w-sm text-label text-muted">
-                Outfits completos con prendas únicas. Solo existe 1 de cada pack y todos van con envío gratis.
+                Packs armados con prendas únicas: solo existe 1 de cada uno.
               </p>
+            </div>
+            <div className="mx-auto mt-4 flex max-w-md items-center gap-3.5 rounded-[--radius-card] bg-ink p-3 text-bg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/packs/tote-av-club.jpg"
+                alt="Tote bag AV Club Member"
+                className="size-24 shrink-0 rounded-[--radius-control] object-cover"
+              />
+              <div className="min-w-0 text-left">
+                <p className="cat-etiqueta text-[0.6875rem] opacity-80">De regalo en cada pack</p>
+                <p className="cat-serif mt-0.5 text-[1.15rem] leading-tight">Tote bag AV Club Member</p>
+                <p className="mt-1.5 text-caption opacity-90">🚚 Y el envío es gratis por llevar el pack completo.</p>
+              </div>
             </div>
             <div className="mt-4 flex justify-center gap-2">
               {(
@@ -908,18 +921,16 @@ function TarjetaPack({
         <p className={`cat-serif mt-1.5 leading-snug ${grande ? 'text-[1.1rem]' : 'line-clamp-2 text-[0.95rem]'}`}>
           {pack.prendas}
         </p>
-        <p className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-3">
-          <span>
-            <span className="text-[1.35rem] font-semibold tabular-nums leading-none">
-              {simbolo}
-              {pack.precio}
-            </span>
-            <span className="ml-2 text-caption text-muted">
-              por separado {simbolo}
-              {pack.suma}
-            </span>
+        <ul className={`mt-2.5 space-y-1 ${grande ? 'text-label' : 'text-caption'}`}>
+          <li>🎁 Tote bag AV Club de regalo</li>
+          <li>🚚 Envío gratis{grande ? ' por llevar el pack completo' : ''}</li>
+        </ul>
+        <p className="mt-auto flex items-baseline justify-between gap-2 pt-3">
+          <span className={`font-semibold tabular-nums leading-none ${grande ? 'text-[1.7rem]' : 'text-[1.35rem]'}`}>
+            {simbolo}
+            {pack.precio}
           </span>
-          <span className="cat-etiqueta rounded-full bg-ink px-2.5 py-1 text-[0.625rem] text-bg">Envío gratis</span>
+          <span className="cat-etiqueta text-[0.625rem] text-muted">Solo existe 1</span>
         </p>
         {whatsapp && (
           <a

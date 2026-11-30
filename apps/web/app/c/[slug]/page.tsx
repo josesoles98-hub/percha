@@ -22,7 +22,7 @@ const PIXEL_POR_CATALOGO: Record<string, string> = {
  * sola. La del 29/11/2026 la aprobó la dueña; el agente usa la misma fecha.
  */
 const PROMO_POR_CATALOGO: Record<string, { hasta: string; texto: string }> = {
-  'av-club': { hasta: '2026-12-06', texto: 'Envío gratis en packs y desde 2 prendas · solo mientras el catálogo esté abierto' },
+  'av-club': { hasta: '2026-12-06', texto: 'Packs con tote bag de regalo y envío gratis · solo mientras el catálogo esté abierto' },
 };
 
 /**

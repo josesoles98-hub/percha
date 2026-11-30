@@ -120,7 +120,7 @@ export function linkPack(
   simbolo: string,
 ) {
   const texto = [
-    `¡Hola! 🤍 Quiero el Pack ${String(pack.numero).padStart(2, '0')} del catálogo (${simbolo}${pack.precio}, envío gratis):`,
+    `¡Hola! 🤍 Quiero el Pack ${String(pack.numero).padStart(2, '0')} del catálogo (${simbolo}${pack.precio}, con envío gratis y tote bag de regalo):`,
     ...pack.codigos.map((c) => `• ${c}`),
   ].join('\n');
   return `https://wa.me/${numeroWhatsApp(whatsapp)}?text=${encodeURIComponent(texto)}`;
