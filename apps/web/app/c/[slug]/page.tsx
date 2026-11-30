@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { CatalogoCliente } from '@/components/catalogo/CatalogoCliente';
 import { PixelMeta } from '@/components/catalogo/PixelMeta';
 import { obtenerCatalogo } from '@/lib/catalogo';
+import { PACKS_POR_CATALOGO } from '@/lib/packs';
 
 export const revalidate = 60;
 
@@ -21,7 +22,16 @@ const PIXEL_POR_CATALOGO: Record<string, string> = {
  * sola. La del 29/11/2026 la aprobó la dueña; el agente usa la misma fecha.
  */
 const PROMO_POR_CATALOGO: Record<string, { hasta: string; texto: string }> = {
-  'av-club': { hasta: '2026-12-06', texto: 'Envío gratis desde 2 prendas · hasta el domingo 6 de diciembre' },
+  'av-club': { hasta: '2026-12-06', texto: 'Envío gratis en packs y desde 2 prendas · solo mientras el catálogo esté abierto' },
+};
+
+/**
+ * Catálogo temporal: fecha y hora en que cierra (con zona horaria). Hasta entonces
+ * muestra la cuenta regresiva; después, la pantalla de "ya cerró". Para volver a
+ * abrirlo se cambia o se quita la fecha. (29/11/2026: abierto 24 h para la comunidad.)
+ */
+const CIERRE_POR_CATALOGO: Record<string, string> = {
+  'av-club': '2026-11-30T23:59:00-05:00',
 };
 
 function promoVigente(slug: string): string | null {
@@ -29,6 +39,11 @@ function promoVigente(slug: string): string | null {
   if (!promo) return null;
   const hoyLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' }); // AAAA-MM-DD
   return hoyLima <= promo.hasta ? promo.texto : null;
+}
+
+/** El catálogo temporal ya pasó su hora de cierre. */
+function yaCerro(cierre: string | null): boolean {
+  return cierre ? Date.now() >= new Date(cierre).getTime() : false;
 }
 
 type Props = { params: Promise<{ slug: string }> };
@@ -53,10 +68,18 @@ export default async function CatalogoPage({ params }: Props) {
   const catalogo = await obtenerCatalogo(slug);
   if (!catalogo) notFound();
   const pixel = PIXEL_POR_CATALOGO[slug];
+  const cierre = CIERRE_POR_CATALOGO[slug] ?? null;
   return (
     <>
       {pixel && <PixelMeta id={pixel} />}
-      <CatalogoCliente catalogo={catalogo} slug={slug} promo={promoVigente(slug)} />
+      <CatalogoCliente
+        catalogo={catalogo}
+        slug={slug}
+        promo={promoVigente(slug)}
+        packs={PACKS_POR_CATALOGO[slug] ?? []}
+        cierre={cierre}
+        cerradoInicial={yaCerro(cierre)}
+      />
     </>
   );
 }

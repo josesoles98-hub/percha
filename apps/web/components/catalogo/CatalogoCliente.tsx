@@ -5,11 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   linkLaQuiero,
   linkLasQuiero,
+  linkPack,
   linkWhatsApp,
   obtenerFotosGrandes,
   type Catalogo,
   type PrendaCatalogo,
 } from '@/lib/catalogo';
+import { fotoDePack, nombreDePack, type Pack } from '@/lib/packs';
 import { compararTallas, tallaVisible } from '@/lib/tallas';
 
 import { eventoPixel } from './PixelMeta';
@@ -91,13 +93,26 @@ export function CatalogoCliente({
   catalogo,
   slug,
   promo = null,
+  packs = [],
+  cierre = null,
+  cerradoInicial = false,
 }: {
   catalogo: Catalogo;
   slug: string;
   /** Promo vigente de envío gratis ("Envío gratis llevando 2 prendas o más · …"), o null. */
   promo?: string | null;
+  /** Outfits armados con prendas del catálogo; cada uno se ve mientras todas sus prendas sigan libres. */
+  packs?: Pack[];
+  /** Catálogo temporal: fecha y hora (ISO) en que cierra. Muestra la cuenta regresiva y, al llegar, se cierra. */
+  cierre?: string | null;
+  /** El servidor ya vio que el catálogo cerró (evita que se asome un instante). */
+  cerradoInicial?: boolean;
 }) {
   const { tienda } = catalogo;
+  const cerrado = useCerrado(cierre, cerradoInicial);
+  // "prendas" = el catálogo de siempre; "packs" = los outfits armados.
+  const [vista, setVista] = useState<'prendas' | 'packs'>('prendas');
+  const [nivelPack, setNivelPack] = useState<'todos' | 'clasico' | 'premium'>('todos');
   // XXL y 2XL son la misma talla; "One Size" se muestra como "Única".
   const prendas = useMemo(
     () => catalogo.prendas.map((p) => (p.talla ? { ...p, talla: tallaVisible(p.talla) } : p)),
@@ -266,6 +281,7 @@ export function CatalogoCliente({
   }
 
   function elegirTipo(nuevo: string | null) {
+    setVista('prendas');
     setTipo(nuevo);
     // Un color o una marca que no existe en el tipo nuevo dejaría la lista
     // vacía. La talla se queda: solo se ven los tipos que la tienen.
@@ -275,7 +291,13 @@ export function CatalogoCliente({
     subirALaLista();
   }
 
+  function verPacks() {
+    setVista('packs');
+    subirALaLista();
+  }
+
   function elegirTalla(nueva: string | null) {
+    setVista('prendas');
     setTalla(nueva);
     setVisibles(POR_PAGINA);
     subirALaLista();
@@ -291,6 +313,8 @@ export function CatalogoCliente({
     /* eslint-disable react-hooks/set-state-in-effect */
     if (pedidaTalla && prendas.some((p) => p.talla === tallaVisible(pedidaTalla))) setTalla(tallaVisible(pedidaTalla));
     if (pedidoTipo && prendas.some((p) => p.tipo === pedidoTipo)) setTipo(pedidoTipo);
+    // …/c/av-club?packs=1 abre directo en los packs.
+    if (url.searchParams.has('packs')) setVista('packs');
     /* eslint-enable react-hooks/set-state-in-effect */
     // Solo al entrar: después manda lo que el cliente toque.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -322,8 +346,10 @@ export function CatalogoCliente({
     else url.searchParams.delete('talla');
     if (tipo) url.searchParams.set('tipo', tipo);
     else url.searchParams.delete('tipo');
+    if (vista === 'packs') url.searchParams.set('packs', '1');
+    else url.searchParams.delete('packs');
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
-  }, [talla, tipo]);
+  }, [talla, tipo, vista]);
 
   const conReinicio =
     <T,>(fn: (v: T) => void) =>
@@ -349,13 +375,25 @@ export function CatalogoCliente({
   }, []);
 
   const nuevas = useMemo(() => prendas.filter((p) => p.nueva).slice(0, 14), [prendas]);
-  const mostrarNuevas = !tipo && !hayFiltros && nuevas.length >= 4 && nuevas.length < prendas.length;
+  const mostrarNuevas =
+    vista === 'prendas' && !tipo && !hayFiltros && nuevas.length >= 4 && nuevas.length < prendas.length;
+
+  // Un pack se muestra solo si TODAS sus prendas siguen en el catálogo:
+  // al venderse una, el pack desaparece solo.
+  const packsVivos = useMemo(
+    () => packs.filter((pack) => pack.codigos.every((c) => porCodigo.has(c))),
+    [packs, porCodigo],
+  );
+  const packsALaVista = nivelPack === 'todos' ? packsVivos : packsVivos.filter((p) => p.nivel === nivelPack);
+  const mostrarPacksArriba = vista === 'prendas' && !tipo && !hayFiltros && packsVivos.length > 0;
 
   const avisos = [
     'Piezas únicas · una de cada una',
     tienda.separa ? `Sepárala con ${tienda.simbolo}${tienda.separa}${tienda.dias ? ` · ${tienda.dias} días para completar` : ''}` : null,
     'Envíos a todo el Perú',
   ].filter((a): a is string => Boolean(a));
+
+  if (cerrado) return <CatalogoCerrado tienda={tienda} />;
 
   return (
     <div data-tema="catalogo" className="min-h-dvh bg-bg text-ink">
@@ -373,7 +411,14 @@ export function CatalogoCliente({
         </div>
       </header>
 
-      <Avisos avisos={avisos} />
+      {cierre ? (
+        <div className="bg-ink px-4 pb-4 pt-3 text-center text-bg">
+          <p className="cat-etiqueta text-[0.6875rem] opacity-80">Catálogo temporal · cierra en</p>
+          <Contador cierre={cierre} className="cat-serif mt-1 block text-[2.25rem] leading-none" />
+        </div>
+      ) : (
+        <Avisos avisos={avisos} />
+      )}
 
       <div className="px-4 pb-7 pt-7 text-center">
         <h1 className="cat-serif text-[1.6rem] leading-tight sm:text-4xl">Ropa americana original</h1>
@@ -400,18 +445,33 @@ export function CatalogoCliente({
         aria-label="Tipo de prenda y talla"
         className="sticky top-0 z-20 border-y border-line bg-bg/95 backdrop-blur"
       >
+        {cierre && (
+          <p className="cat-etiqueta bg-ink py-1.5 text-center text-[0.625rem] text-bg">
+            ⏳ El catálogo cierra en <Contador cierre={cierre} />
+          </p>
+        )}
         <div className="sin-barra mx-auto flex max-w-6xl gap-6 overflow-x-auto px-4">
-          <Pestana activa={!tipo} onClick={() => elegirTipo(null)}>
+          <Pestana activa={vista === 'prendas' && !tipo} onClick={() => elegirTipo(null)}>
             Todo
           </Pestana>
+          {packsVivos.length > 0 && (
+            <Pestana activa={vista === 'packs'} onClick={verPacks}>
+              Packs
+              <span className="ml-1 font-normal tabular-nums opacity-50">{packsVivos.length}</span>
+            </Pestana>
+          )}
           {tipos.map((t) => (
-            <Pestana key={t.tipo} activa={tipo === t.tipo} onClick={() => elegirTipo(tipo === t.tipo ? null : t.tipo)}>
+            <Pestana
+              key={t.tipo}
+              activa={vista === 'prendas' && tipo === t.tipo}
+              onClick={() => elegirTipo(vista === 'prendas' && tipo === t.tipo ? null : t.tipo)}
+            >
               {t.etiqueta}
               <span className="ml-1 font-normal tabular-nums opacity-50">{t.total}</span>
             </Pestana>
           ))}
         </div>
-        {tallas.length > 1 && (
+        {vista === 'prendas' && tallas.length > 1 && (
           <div className="border-t border-line">
             <div
               ref={filaTallas}
@@ -439,6 +499,24 @@ export function CatalogoCliente({
         )}
       </nav>
 
+      {mostrarPacksArriba && (
+        <section aria-label="Packs con envío gratis" className="mx-auto max-w-6xl pt-6">
+          <div className="flex items-baseline justify-between gap-3 px-4">
+            <h2 className="cat-serif text-xl">Packs con envío gratis</h2>
+            <button type="button" onClick={verPacks} className="cat-etiqueta shrink-0 underline underline-offset-4">
+              Ver los {packsVivos.length} →
+            </button>
+          </div>
+          <ul className="sin-barra mt-3 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4">
+            {packsVivos.slice(0, 10).map((pack) => (
+              <li key={pack.numero} className="w-[62%] shrink-0 snap-start sm:w-64">
+                <TarjetaPack pack={pack} simbolo={tienda.simbolo} whatsapp={tienda.whatsapp} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {mostrarNuevas && (
         <section aria-label="Recién llegadas" className="mx-auto max-w-6xl pb-4 pt-6">
           <div className="flex items-baseline justify-between px-4">
@@ -463,6 +541,37 @@ export function CatalogoCliente({
       )}
 
       <main className="mx-auto max-w-6xl px-4 pb-36 pt-4">
+        {vista === 'packs' ? (
+          <section aria-label="Packs">
+            <div className="text-center">
+              <h2 className="cat-serif text-2xl">Packs armados</h2>
+              <p className="mx-auto mt-1.5 max-w-sm text-label text-muted">
+                Outfits completos con prendas únicas. Solo existe 1 de cada pack y todos van con envío gratis.
+              </p>
+            </div>
+            <div className="mt-4 flex justify-center gap-2">
+              {(
+                [
+                  ['todos', 'Todos'],
+                  ['clasico', 'Clásicos'],
+                  ['premium', 'Premium'],
+                ] as const
+              ).map(([id, etiqueta]) => (
+                <ChipTalla key={id} activa={nivelPack === id} onClick={() => setNivelPack(id)}>
+                  {etiqueta}
+                </ChipTalla>
+              ))}
+            </div>
+            <ul className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {packsALaVista.map((pack) => (
+                <li key={pack.numero}>
+                  <TarjetaPack pack={pack} simbolo={tienda.simbolo} whatsapp={tienda.whatsapp} grande />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : (
+          <>
         <div className="flex items-center justify-between gap-3">
           <p className="min-w-0 text-caption text-muted" role="status">
             {filtradas.length} {filtradas.length === 1 ? 'prenda' : 'prendas'}
@@ -592,6 +701,9 @@ export function CatalogoCliente({
           </ul>
         )}
 
+          </>
+        )}
+
         <div ref={centinela} className="h-px" />
 
         <footer className="mt-16 border-t border-line pt-8 text-center">
@@ -702,6 +814,129 @@ export function CatalogoCliente({
         />
       )}
     </div>
+  );
+}
+
+/** true cuando ya pasó la hora de cierre del catálogo temporal. Cambia solo, sin recargar. */
+function useCerrado(cierre: string | null, inicial: boolean) {
+  const [cerrado, setCerrado] = useState(inicial);
+  useEffect(() => {
+    if (!cierre) return;
+    const falta = new Date(cierre).getTime() - Date.now();
+    // setTimeout no admite esperas de más de ~24 días.
+    const t = setTimeout(() => setCerrado(true), Math.max(0, Math.min(falta, 2_000_000_000)));
+    return () => clearTimeout(t);
+  }, [cierre]);
+  return cerrado;
+}
+
+/** Cuenta regresiva hasta el cierre: "23:59:08". Tiene su propio reloj para no repintar el catálogo. */
+function Contador({ cierre, className = '' }: { cierre: string; className?: string }) {
+  const [faltan, setFaltan] = useState<number | null>(null);
+  useEffect(() => {
+    const fin = new Date(cierre).getTime();
+    const tic = () => setFaltan(Math.max(0, fin - Date.now()));
+    // Se calcula después de pintar: el servidor no sabe qué hora es en el celular.
+    tic();
+    const t = setInterval(tic, 1000);
+    return () => clearInterval(t);
+  }, [cierre]);
+
+  if (faltan === null) return <span className={`tabular-nums ${className}`}>--:--:--</span>;
+  const s = Math.floor(faltan / 1000);
+  const dos = (n: number) => String(n).padStart(2, '0');
+  return (
+    <span className={`tabular-nums ${className}`} aria-live="off">
+      {dos(Math.floor(s / 3600))}:{dos(Math.floor((s % 3600) / 60))}:{dos(s % 60)}
+    </span>
+  );
+}
+
+/** Lo que se ve cuando el catálogo temporal ya cerró. */
+function CatalogoCerrado({ tienda }: { tienda: Catalogo['tienda'] }) {
+  return (
+    <div data-tema="catalogo" className="flex min-h-dvh flex-col items-center justify-center bg-bg px-6 text-center text-ink">
+      <p className="cat-etiqueta text-muted">{tienda.nombre}</p>
+      <h1 className="cat-serif mt-3 text-3xl leading-tight">El catálogo temporal ya cerró</h1>
+      <p className="mx-auto mt-3 max-w-xs text-label text-muted">
+        Estuvo abierto solo por tiempo limitado. Escríbenos y te avisamos cuando vuelva a abrir.
+      </p>
+      {tienda.whatsapp && (
+        <a
+          href={linkWhatsApp(tienda.whatsapp)}
+          target="_blank"
+          rel="noreferrer"
+          className="tap mt-7 flex items-center gap-2 rounded-full bg-ink px-6 text-label font-semibold text-bg"
+        >
+          <IconoWhatsApp />
+          Escríbenos por WhatsApp
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** Un pack: la foto del outfit, qué trae, su precio y el botón para pedirlo completo. */
+function TarjetaPack({
+  pack,
+  simbolo,
+  whatsapp,
+  grande = false,
+}: {
+  pack: Pack;
+  simbolo: string;
+  whatsapp: string | null;
+  grande?: boolean;
+}) {
+  return (
+    <article className="flex h-full flex-col overflow-hidden rounded-[--radius-card] border border-line bg-bg">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={fotoDePack(pack)}
+        alt={`${nombreDePack(pack)}: ${pack.prendas}`}
+        loading="lazy"
+        decoding="async"
+        className="aspect-4/5 w-full bg-surface object-cover"
+      />
+      <div className="flex flex-1 flex-col p-3.5">
+        <p className="flex items-baseline justify-between gap-2">
+          <span className="cat-etiqueta">
+            {nombreDePack(pack)} · {pack.nivel === 'premium' ? 'Premium' : 'Clásico'}
+          </span>
+          <span className="shrink-0 text-caption text-muted">{pack.para}</span>
+        </p>
+        <p className={`cat-serif mt-1.5 leading-snug ${grande ? 'text-[1.1rem]' : 'line-clamp-2 text-[0.95rem]'}`}>
+          {pack.prendas}
+        </p>
+        <p className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-3">
+          <span>
+            <span className="text-[1.35rem] font-semibold tabular-nums leading-none">
+              {simbolo}
+              {pack.precio}
+            </span>
+            <span className="ml-2 text-caption text-muted">
+              por separado {simbolo}
+              {pack.suma}
+            </span>
+          </span>
+          <span className="cat-etiqueta rounded-full bg-ink px-2.5 py-1 text-[0.625rem] text-bg">Envío gratis</span>
+        </p>
+        {whatsapp && (
+          <a
+            href={linkPack(whatsapp, pack, simbolo)}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() =>
+              eventoPixel('Contact', { content_ids: pack.codigos, content_type: 'product_group', value: pack.precio, currency: 'PEN' })
+            }
+            className="tap mt-3 flex items-center justify-center gap-2 rounded-full bg-ink text-label font-semibold text-bg"
+          >
+            <IconoWhatsApp />
+            Quiero este pack
+          </a>
+        )}
+      </div>
+    </article>
   );
 }
 

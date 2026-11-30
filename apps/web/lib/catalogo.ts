@@ -112,3 +112,16 @@ export function linkLasQuiero(whatsapp: string, prendas: PrendaCatalogo[], simbo
   ].join('\n');
   return `https://wa.me/${numeroWhatsApp(whatsapp)}?text=${encodeURIComponent(texto)}`;
 }
+
+/** Link de WhatsApp para pedir un pack completo (sus prendas van con su código). */
+export function linkPack(
+  whatsapp: string,
+  pack: { numero: number; precio: number; codigos: string[] },
+  simbolo: string,
+) {
+  const texto = [
+    `¡Hola! 🤍 Quiero el Pack ${String(pack.numero).padStart(2, '0')} del catálogo (${simbolo}${pack.precio}, envío gratis):`,
+    ...pack.codigos.map((c) => `• ${c}`),
+  ].join('\n');
+  return `https://wa.me/${numeroWhatsApp(whatsapp)}?text=${encodeURIComponent(texto)}`;
+}
