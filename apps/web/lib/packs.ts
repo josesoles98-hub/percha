@@ -41,7 +41,6 @@ export const PACKS_POR_CATALOGO: Record<string, Pack[]> = {
     { numero: 11, nivel: 'clasico', para: 'Ella · Talla L', prendas: 'Camisa a cuadros + Cardigan negro + Top Jordan', codigos: ['PR-000650', 'PR-000464', 'PR-000452'], suma: 108, precio: 83 },
     { numero: 12, nivel: 'clasico', para: 'Ella · Talla S', prendas: 'Polo a rayas + Top amarillo + Falda blanca', codigos: ['PR-000575', 'PR-000432', 'PR-000610'], suma: 103, precio: 83 },
     { numero: 13, nivel: 'premium', para: 'Él · XL / 36', prendas: 'Covernat + Short Chaps + Bucket Fila', codigos: ['PR-000782', 'PR-000793', 'PR-000672'], suma: 209, precio: 184 },
-    { numero: 14, nivel: 'premium', para: 'Él · XL / 36', prendas: 'Polo Ralph Lauren + Short Chaps + Bucket Ralph Lauren', codigos: ['PR-000796', 'PR-000744', 'PR-000695'], suma: 173, precio: 154 },
     { numero: 15, nivel: 'premium', para: 'Ella · M / 30', prendas: 'Polera Kirsh + Jean Lee + Bucket Champion', codigos: ['PR-000815', 'PR-000623', 'PR-000671'], suma: 186, precio: 164 },
     { numero: 16, nivel: 'premium', para: 'Ella · Talla M', prendas: 'Top Nike + Short Nike + Bucket Champion', codigos: ['PR-000441', 'PR-000579', 'PR-000676'], suma: 163, precio: 144 },
     { numero: 17, nivel: 'premium', para: 'Él · L / 33', prendas: 'Polera Phillies MLB + Short Lee + Bucket MLB', codigos: ['PR-000807', 'PR-000794', 'PR-000673'], suma: 210, precio: 184 },

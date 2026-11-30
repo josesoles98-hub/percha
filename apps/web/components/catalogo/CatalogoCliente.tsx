@@ -909,7 +909,7 @@ function TarjetaPack({
         alt={`${nombreDePack(pack)}: ${pack.prendas}`}
         loading="lazy"
         decoding="async"
-        className="aspect-4/5 w-full bg-surface object-cover"
+        className="aspect-3/4 w-full bg-surface object-cover"
       />
       <div className="flex flex-1 flex-col p-3.5">
         <p className="flex items-baseline justify-between gap-2">
