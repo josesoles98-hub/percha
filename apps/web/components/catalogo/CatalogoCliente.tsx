@@ -12,7 +12,7 @@ import {
   type PrendaCatalogo,
 } from '@/lib/catalogo';
 import { fotoDePack, nombreDePack, type Pack } from '@/lib/packs';
-import { compararTallas, tallaVisible } from '@/lib/tallas';
+import { compararTallas, rangoTalla, tallaVisible } from '@/lib/tallas';
 
 import { eventoPixel } from './PixelMeta';
 
@@ -293,7 +293,30 @@ export function CatalogoCliente({
 
   function verPacks() {
     setVista('packs');
-    subirALaLista();
+    irALaLista();
+  }
+
+  /** Baja (o sube) hasta donde empieza la lista, después de que se pinte el cambio. */
+  function irALaLista() {
+    // Con un temporizador (y no requestAnimationFrame) también funciona si la
+    // pestaña quedó un momento en segundo plano.
+    setTimeout(() => {
+      window.scrollTo({ top: inicioLista.current?.offsetTop ?? 0, behavior: 'smooth' });
+    }, 60);
+  }
+
+  /** «Todo el stock en tu talla»: toda la ropa suelta de esa talla (o toda, si no se elige una). */
+  function verStock(nuevaTalla: string | null) {
+    setVista('prendas');
+    setTipo(null);
+    setTalla(nuevaTalla);
+    setColor(null);
+    setGenero(null);
+    setMarca('');
+    setBusqueda('');
+    setSoloGuardadas(false);
+    setVisibles(POR_PAGINA);
+    irALaLista();
   }
 
   function elegirTalla(nueva: string | null) {
@@ -385,6 +408,14 @@ export function CatalogoCliente({
     [packs, porCodigo],
   );
   const packsALaVista = nivelPack === 'todos' ? packsVivos : packsVivos.filter((p) => p.nivel === nivelPack);
+  const packDesde = packsVivos.length > 0 ? Math.min(...packsVivos.map((p) => p.precio)) : null;
+
+  // Todas las tallas del stock, con cuántas prendas hay de cada una (sin importar el tipo).
+  const stockPorTalla = useMemo(() => {
+    const cuenta = new Map<string, number>();
+    for (const p of prendas) if (p.talla) cuenta.set(p.talla, (cuenta.get(p.talla) ?? 0) + 1);
+    return [...cuenta.keys()].sort(compararTallas).map((t) => ({ talla: t, total: cuenta.get(t)! }));
+  }, [prendas]);
   const mostrarPacksArriba = vista === 'prendas' && !tipo && !hayFiltros && packsVivos.length > 0;
 
   const avisos = [
@@ -425,9 +456,31 @@ export function CatalogoCliente({
         <p className="cat-etiqueta mt-2.5 text-muted">
           {prendas.length} {prendas.length === 1 ? 'pieza disponible' : 'piezas disponibles'} hoy
         </p>
-        {promo && (
-          // "Envío gratis llevando 2 prendas o más · hasta el domingo 6 de diciembre":
-          // arriba la promo, abajo hasta cuándo.
+        <div className="mx-auto mt-6 grid max-w-3xl gap-3 text-left sm:grid-cols-2">
+          {packsVivos.length > 0 && (
+            <button
+              type="button"
+              onClick={verPacks}
+              className="rounded-2xl bg-ink p-4 text-left text-bg transition-transform active:scale-[0.99]"
+            >
+              <span className="cat-etiqueta block text-[0.6875rem] opacity-80">
+                🎁 Packs · {packsVivos.length} disponibles
+              </span>
+              <span className="cat-serif mt-1 block text-[1.5rem] leading-tight">
+                Outfit completo{packDesde ? ` desde ${tienda.simbolo}${packDesde}` : ''}
+              </span>
+              <span className="mt-1.5 block text-label opacity-90">Tote bag de regalo + envío gratis</span>
+              <span className="cat-etiqueta mt-3 inline-block rounded-full bg-bg px-4 py-2 text-ink">Ver los packs →</span>
+            </button>
+          )}
+          <StockPorTalla
+            total={prendas.length}
+            tallas={stockPorTalla}
+            temporal={Boolean(cierre)}
+            onElegir={verStock}
+          />
+        </div>
+        {packsVivos.length === 0 && promo && (
           <p className="mx-auto mt-5 inline-block max-w-full rounded-2xl bg-ink px-5 py-3 text-bg">
             <span className="cat-etiqueta block">🚚 {promo.split(' · ')[0]}</span>
             {promo.split(' · ')[1] && (
@@ -452,7 +505,8 @@ export function CatalogoCliente({
         )}
         <div className="sin-barra mx-auto flex max-w-6xl gap-6 overflow-x-auto px-4">
           <Pestana activa={vista === 'prendas' && !tipo} onClick={() => elegirTipo(null)}>
-            Todo
+            Toda la ropa
+            <span className="ml-1 font-normal tabular-nums opacity-50">{prendas.length}</span>
           </Pestana>
           {packsVivos.length > 0 && (
             <Pestana activa={vista === 'packs'} onClick={verPacks}>
@@ -582,6 +636,15 @@ export function CatalogoCliente({
                 </li>
               ))}
             </ul>
+            <div className="mx-auto mt-8 max-w-md">
+              <StockPorTalla
+                titulo="¿Buscas otra prenda?"
+                total={prendas.length}
+                tallas={stockPorTalla}
+                temporal={Boolean(cierre)}
+                onElegir={verStock}
+              />
+            </div>
           </section>
         ) : (
           <>
@@ -753,6 +816,19 @@ export function CatalogoCliente({
         </footer>
       </main>
 
+      {/* Mirando los packs: que nadie se vaya sin saber que hay mucha más ropa suelta */}
+      {vista === 'packs' && guardadasVivas.length === 0 && !abierta && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
+          <button
+            type="button"
+            onClick={() => verStock(null)}
+            className="tap mx-auto flex w-full max-w-md items-center justify-center gap-2 rounded-full border-2 border-ink bg-bg text-label font-semibold"
+          >
+            👕 Ver las {prendas.length} prendas por talla
+          </button>
+        </div>
+      )}
+
       {/* Guardadas: pedirlas todas juntas */}
       {guardadasVivas.length > 0 && !abierta && (
         <div className="cat-sube fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
@@ -885,6 +961,77 @@ function CatalogoCerrado({ tienda }: { tienda: Catalogo['tienda'] }) {
           Escríbenos por WhatsApp
         </a>
       )}
+    </div>
+  );
+}
+
+/**
+ * «Todo el stock en tu talla»: la puerta grande a la ropa suelta. Cada talla
+ * dice cuántas prendas tiene; al tocarla se abre la lista ya filtrada.
+ */
+function StockPorTalla({
+  titulo = 'Todo el stock en tu talla',
+  total,
+  tallas,
+  temporal,
+  onElegir,
+}: {
+  titulo?: string;
+  total: number;
+  tallas: Array<{ talla: string; total: number }>;
+  temporal: boolean;
+  onElegir: (talla: string | null) => void;
+}) {
+  // Letras y talla única arriba, bien grandes; los números (shorts, jeans) abajo.
+  const letras = tallas.filter((t) => rangoTalla(t.talla) < 100);
+  const numeros = tallas.filter((t) => rangoTalla(t.talla) >= 100);
+  return (
+    <div className="rounded-2xl border-2 border-ink bg-bg p-4 text-left">
+      <p className="cat-etiqueta flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.6875rem] text-muted">
+        <span>👕 {total} prendas sueltas</span>
+        {temporal && <span className="rounded-full bg-ink px-2 py-0.5 text-bg">Solo por 24 horas</span>}
+      </p>
+      <p className="cat-serif mt-1 text-[1.5rem] leading-tight">{titulo}</p>
+      <p className="mt-1 text-label text-muted">Toca tu talla y mira todo lo que hay para ti:</p>
+      <div className="mt-3 grid grid-cols-4 gap-2">
+        {letras.map((t) => (
+          <button
+            key={t.talla}
+            type="button"
+            onClick={() => onElegir(t.talla)}
+            aria-label={`Talla ${t.talla}: ${t.total} prendas`}
+            className="rounded-xl border border-line bg-surface px-1 py-2.5 text-center transition-colors active:bg-ink active:text-bg"
+          >
+            <span className="block text-[1.1rem] font-semibold leading-none">{t.talla}</span>
+            <span className="mt-1 block text-[0.6875rem] tabular-nums text-muted">{t.total}</span>
+          </button>
+        ))}
+      </div>
+      {numeros.length > 0 && (
+        <div className="mt-3">
+          <p className="text-caption text-muted">Shorts, jeans y pantalones:</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {numeros.map((t) => (
+              <button
+                key={t.talla}
+                type="button"
+                onClick={() => onElegir(t.talla)}
+                aria-label={`Talla ${t.talla}: ${t.total} prendas`}
+                className="min-w-11 rounded-full border border-line px-3 py-1.5 text-label tabular-nums"
+              >
+                {t.talla}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onElegir(null)}
+        className="cat-etiqueta mt-4 block w-full rounded-full bg-ink px-4 py-3 text-center text-bg"
+      >
+        Ver toda la ropa ({total}) →
+      </button>
     </div>
   );
 }
