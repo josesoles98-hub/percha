@@ -151,8 +151,9 @@ export async function prepararFotoHd(
   return { blob: comprimida, width, height, bytes: comprimida.size };
 }
 
-// Copia para COMPARTIR por WhatsApp: se arma en el momento a partir de la HD
-// y no se guarda. Desde el celular, WhatsApp recibe las fotos de "Compartir"
+// Copia liviana para COMPARTIR por WhatsApp (hoy SIN USAR: desde el 29/11 se
+// comparte la HD entera a un solo grupo y se reenvía desde WhatsApp). Se arma
+// en el momento a partir de la HD y no se guarda. Desde el celular, WhatsApp recibe las fotos de "Compartir"
 // en una extensión con muy poca memoria; con 3 fotos HD (2048–4000 px, hasta
 // 2–5 MB cada una) y varios grupos se congelaba y solo enviaba a algunos.
 // A 1600 px —lo mismo que usa WhatsApp en calidad estándar y más que el ancho

@@ -11,7 +11,6 @@ import {
 
 import { firmarFotos } from '@/lib/data/inventory';
 import { registrarCompartido } from '@/lib/data/mutations';
-import { aligerarParaWhatsApp } from '@/lib/photos/prepare';
 import { createClient } from '@/lib/supabase/client';
 
 import { useToast, vibrar } from './Toast';
@@ -119,11 +118,13 @@ export function ShareSheet({
 
             // Primero la HD; si por lo que sea no baja, se usa la normal
             // (y la etiqueta de la foto lo dice, no se hace en silencio).
-            // La HD se achica a 1600 px antes de pasarla a WhatsApp: entera
-            // pesaba tanto que WhatsApp se congelaba y no llegaba a todos los grupos.
+            // La HD va entera: se comparte a UN grupo y desde WhatsApp se
+            // reenvía a los demás (ver el aviso de abajo). Compartir directo a
+            // varios grupos grandes a la vez trababa WhatsApp en el iPhone; si
+            // hiciera falta otra vez, `aligerarParaWhatsApp` la deja en 1600 px.
             if (urlHd) {
               try {
-                lista = { archivo: await aligerarParaWhatsApp(await descargarFoto(urlHd, nombre)), hd: true };
+                lista = { archivo: await descargarFoto(urlHd, nombre), hd: true };
               } catch {
                 lista = null;
               }
@@ -194,7 +195,7 @@ export function ShareSheet({
     elegidasListas.length === 0 || preparando
       ? null
       : enHd === elegidasListas.length
-        ? `✓ Se enviarán ${enHd} ${enHd === 1 ? 'foto' : 'fotos'} en HD, livianas para que lleguen a todos los grupos`
+        ? `✓ Se enviarán ${enHd} ${enHd === 1 ? 'foto' : 'fotos'} en HD`
         : enHd === 0
           ? 'Estas fotos no tienen copia HD: se enviarán en calidad normal.'
           : `${enHd} en HD y ${elegidasListas.length - enHd} en calidad normal.`;
@@ -338,6 +339,14 @@ export function ShareSheet({
                 {resumenCalidad}
               </p>
             )}
+
+            {/* En el iPhone, WhatsApp abre una ventanita con poca memoria al
+                compartir desde otra app: a varios grupos grandes a la vez se
+                traba. Reenviar desde WhatsApp no vuelve a subir las fotos. */}
+            <p className="mt-2 rounded-[--radius-control] bg-surface p-2.5 text-caption text-muted">
+              💡 Envíala a <strong className="text-ink">1 solo grupo</strong>. Luego, en WhatsApp, mantén presionada la
+              foto → Reenviar → elige los demás grupos. Así llega a todos, rápido y en HD.
+            </p>
 
             {fallidas.length > 0 && (
               <div role="alert" className="mt-3 rounded-[--radius-control] border border-status-sold/40 bg-status-sold/10 p-3">
