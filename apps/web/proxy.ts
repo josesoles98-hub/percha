@@ -84,9 +84,10 @@ export default async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Todo excepto estáticos e imágenes: no tiene sentido validar la sesión
-     * para servir un icono.
+     * Todo excepto estáticos, imágenes y videos de `public/`: no tiene sentido
+     * validar la sesión para servir un icono (y Meta tiene que poder bajar los
+     * videos de los anuncios sin iniciar sesión).
      */
-    '/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|webp|gif|ico|mjs)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|webp|gif|ico|mjs|mp4)$).*)',
   ],
 };
