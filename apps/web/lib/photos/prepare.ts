@@ -151,6 +151,38 @@ export async function prepararFotoHd(
   return { blob: comprimida, width, height, bytes: comprimida.size };
 }
 
+// Copia para COMPARTIR por WhatsApp: se arma en el momento a partir de la HD
+// y no se guarda. Desde el celular, WhatsApp recibe las fotos de "Compartir"
+// en una extensión con muy poca memoria; con 3 fotos HD (2048–4000 px, hasta
+// 2–5 MB cada una) y varios grupos se congelaba y solo enviaba a algunos.
+// A 1600 px —lo mismo que usa WhatsApp en calidad estándar y más que el ancho
+// de la pantalla de un celular— pesan la mitad o menos y se ven iguales.
+export const LADO_WHATSAPP = 1600;
+const CALIDAD_WHATSAPP = 0.82;
+const OBJETIVO_MB_WHATSAPP = 0.5;
+
+/**
+ * Deja una foto lista para mandar por WhatsApp sin que pese de más. Nunca
+ * agranda, y si algo falla devuelve la misma foto: compartir no se traba.
+ */
+export async function aligerarParaWhatsApp(foto: File): Promise<File> {
+  try {
+    const { width, height } = await medir(foto);
+    if (Math.max(width, height) <= LADO_WHATSAPP && foto.size <= OBJETIVO_MB_WHATSAPP * 1024 * 1024) {
+      return foto;
+    }
+    const liviana = await comprimirJpeg(foto, {
+      maxSizeMB: OBJETIVO_MB_WHATSAPP,
+      maxWidthOrHeight: LADO_WHATSAPP,
+      initialQuality: CALIDAD_WHATSAPP,
+    });
+    if (liviana.size === 0 || liviana.size >= foto.size) return foto;
+    return new File([liviana], foto.name, { type: 'image/jpeg' });
+  } catch {
+    return foto;
+  }
+}
+
 /** Convierte y comprime (solo la copia normal). */
 export async function prepararFoto(file: File): Promise<FotoPreparada> {
   return prepararFotoDesdeJpeg(await aJpeg(file));

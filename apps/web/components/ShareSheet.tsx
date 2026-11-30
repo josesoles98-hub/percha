@@ -11,6 +11,7 @@ import {
 
 import { firmarFotos } from '@/lib/data/inventory';
 import { registrarCompartido } from '@/lib/data/mutations';
+import { aligerarParaWhatsApp } from '@/lib/photos/prepare';
 import { createClient } from '@/lib/supabase/client';
 
 import { useToast, vibrar } from './Toast';
@@ -118,9 +119,11 @@ export function ShareSheet({
 
             // Primero la HD; si por lo que sea no baja, se usa la normal
             // (y la etiqueta de la foto lo dice, no se hace en silencio).
+            // La HD se achica a 1600 px antes de pasarla a WhatsApp: entera
+            // pesaba tanto que WhatsApp se congelaba y no llegaba a todos los grupos.
             if (urlHd) {
               try {
-                lista = { archivo: await descargarFoto(urlHd, nombre), hd: true };
+                lista = { archivo: await aligerarParaWhatsApp(await descargarFoto(urlHd, nombre)), hd: true };
               } catch {
                 lista = null;
               }
@@ -191,7 +194,7 @@ export function ShareSheet({
     elegidasListas.length === 0 || preparando
       ? null
       : enHd === elegidasListas.length
-        ? `✓ Se enviarán ${enHd} ${enHd === 1 ? 'foto' : 'fotos'} en HD`
+        ? `✓ Se enviarán ${enHd} ${enHd === 1 ? 'foto' : 'fotos'} en HD, livianas para que lleguen a todos los grupos`
         : enHd === 0
           ? 'Estas fotos no tienen copia HD: se enviarán en calidad normal.'
           : `${enHd} en HD y ${elegidasListas.length - enHd} en calidad normal.`;
