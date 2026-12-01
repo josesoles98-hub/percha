@@ -28,10 +28,10 @@ const PROMO_POR_CATALOGO: Record<string, { hasta: string; texto: string }> = {
 /**
  * Catálogo temporal: fecha y hora en que cierra (con zona horaria). Hasta entonces
  * muestra la cuenta regresiva; después, la pantalla de "ya cerró". Para volver a
- * abrirlo se cambia o se quita la fecha. (29/11/2026: abierto 24 h para la comunidad.)
+ * abrirlo se cambia o se quita la fecha. (29/11/2026: abierto 24 h para la comunidad; 01/12/2026: reabierto 24 h más, hasta el 02/12 a las 11:00.)
  */
 const CIERRE_POR_CATALOGO: Record<string, string> = {
-  'av-club': '2026-11-30T23:59:00-05:00',
+  'av-club': '2026-12-02T11:00:00-05:00',
 };
 
 function promoVigente(slug: string): string | null {
