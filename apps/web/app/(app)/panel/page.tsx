@@ -158,6 +158,15 @@ export default async function PanelPage() {
         />
       </section>
 
+      {stats.reserved > 0 && (
+        <Link
+          href="/reservas"
+          className="tap mt-3 block rounded-[--radius-card] border border-line bg-surface p-4 font-semibold"
+        >
+          📲 Recordar reservas por pagar ›
+        </Link>
+      )}
+
       {/* ── Requiere atención ─────────────────────────────────────────── */}
       {hayAtencion && (
         <Link
