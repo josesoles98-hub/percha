@@ -198,8 +198,10 @@ export function Tarjeta({
   // Prendas de Percha que se marcarán reservadas/vendidas al aprobar
   // (un cliente puede separar o pagar varias).
   const reconocida = b.itemMatches.find((p) => p.elegida && p.id);
+  // Si ya se aprobó (p. ej. "pagó" sin elegir prenda), se empieza sin
+  // selección: así no aparece de nuevo la pregunta, pero se puede elegir.
   const [seleccion, setSeleccion] = useState<string[]>(
-    reconocida?.id ? [reconocida.id] : [],
+    reconocida?.id && b.actionStatus !== "done" ? [reconocida.id] : [],
   );
   // Reservar / vendida: lo sugiere el agente, o lo elige la dueña al
   // confirmar la prenda ("✅ Es esta") aunque el agente no lo haya detectado.
@@ -297,11 +299,13 @@ export function Tarjeta({
   const nombre = b.contactName ?? b.phone ?? "Cliente";
   const ultimos = enChat ? [] : b.transcript.slice(-5);
   const hecha = b.actionStatus === "done";
-  const hayAccion = accion !== "none" && !hecha;
+  // Ya aprobada, la acción solo vuelve si la dueña elige prenda y qué pasó
+  // (para marcar en Percha la prenda que faltó elegir al aprobar).
+  const hayAccion = accion !== "none" && (!hecha || accionElegida !== null);
   const marcaPercha =
     hayAccion && (accion === "reservar" || accion === "pago_saldo");
-  // Se puede confirmar una prenda mientras no se haya hecho la acción.
-  const puedeElegir = !hecha;
+  // Siempre se puede elegir prenda, aunque la acción ya se haya aprobado.
+  const puedeElegir = true;
 
   return (
     <article
@@ -462,7 +466,13 @@ export function Tarjeta({
             </div>
           )}
 
-          {seleccion.length > 0 && !marcaPercha && !hecha && (
+          {hecha && seleccion.length === 0 && (
+            <p className="mt-3 text-caption text-muted">
+              ✅ Ya aprobado. Si falta marcar la prenda en Percha, elígela o búscala.
+            </p>
+          )}
+
+          {seleccion.length > 0 && !marcaPercha && (
             <div className="mt-3 rounded-[--radius-control] border border-accent/40 bg-accent-soft p-3">
               <p className="text-label font-medium">
                 ¿Qué pasa con{" "}
