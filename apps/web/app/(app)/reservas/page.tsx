@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { formatMoney } from '@percha/core';
 
+import { BotonYaPago } from '@/components/BotonYaPago';
 import { getMembresia } from '@/lib/data/tienda-activa';
 import {
   agruparPorPersona,
@@ -16,7 +17,8 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Reservas por pagar: una fila por persona con sus prendas separadas, lo que
- * falta pagar y un botón «Recordar» que abre WhatsApp con el aviso ya escrito.
+ * falta pagar y un botón «Recordar» que abre WhatsApp con el aviso ya escrito, y «Ya me pagó»
+ * para marcar sus prendas como vendidas.
  * Se manda desde el celular de la dueña (wa.me), así llega aunque la persona
  * no haya escrito en las últimas 24 h.
  */
@@ -31,7 +33,7 @@ export default async function ReservasPage() {
   const { data } = await supabase
     .from('items_view')
     .select(
-      'code, ai_tipo, brand_name, size_label, price_cents, reserved_for_name, reserved_for_phone, reserved_deposit_cents, reserve_expires_at',
+      'id, code, ai_tipo, brand_name, size_label, price_cents, reserved_for_name, reserved_for_phone, reserved_deposit_cents, reserve_expires_at',
     )
     .eq('store_id', storeId)
     .eq('status', 'reserved');
@@ -114,6 +116,7 @@ export default async function ReservasPage() {
                   Sin teléfono: agrégalo en la prenda para poder recordarle
                 </p>
               )}
+              <BotonYaPago nombre={p.nombre} prendas={p.prendas} />
             </li>
           );
         })}

@@ -10,6 +10,7 @@ import {
 } from '../recordatorios';
 
 const fila = (x: Partial<FilaReserva>): FilaReserva => ({
+  id: 'x',
   code: 'PR-000001',
   ai_tipo: 'polo',
   brand_name: 'Nike',

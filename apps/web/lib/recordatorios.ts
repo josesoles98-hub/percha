@@ -8,6 +8,7 @@
  */
 
 export type FilaReserva = {
+  id: string;
   code: string;
   ai_tipo: string | null;
   brand_name: string | null;
