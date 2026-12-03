@@ -6,6 +6,7 @@ import { buildWhatsAppUrl, PACKAGE_TYPES, validarDocumento, type DocType, type P
 import { LogoTienda } from '@/components/LogoTienda';
 import { obtenerDatosTienda, registrarPedido, type Agencia, type DatosTiendaPublico } from '@/lib/registrar';
 import { prepararFoto } from '@/lib/photos/prepare';
+import { AvisoDatos, ComoNosConociste, cookiesMeta, type Origen } from '@/components/registrar/ComoNosConociste';
 
 const TIPOS_DOC: DocType[] = ['DNI', 'RUC', 'CE'];
 // Sin descripción de texto, la foto es la única forma de decir qué compró:
@@ -34,6 +35,7 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
 
   const [fotos, setFotos] = useState<Array<{ blob: Blob; previewUrl: string }>>([]);
   const [procesandoFoto, setProcesandoFoto] = useState(false);
+  const [origen, setOrigen] = useState<Origen | null>(null);
 
   const [enviando, setEnviando] = useState(false);
   const [codigo, setCodigo] = useState<string | null>(null);
@@ -122,6 +124,10 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
     form.set('destinyAgencyId', String(agencia.id));
     form.set('packageType', paquete);
     form.set('packagesCount', '1');
+    if (origen) form.set('origen', origen);
+    const { fbp, fbc } = cookiesMeta();
+    if (fbp) form.set('fbp', fbp);
+    if (fbc) form.set('fbc', fbc);
     fotos.forEach((f, i) => form.append('fotos', f.blob, `foto-${i + 1}.jpg`));
 
     const { code, esCorreccion, error: errorEnvio } = await registrarPedido(storeId, form);
@@ -399,6 +405,10 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
             )}
           </div>
         </div>
+
+        <ComoNosConociste valor={origen} onCambio={setOrigen} />
+
+        <AvisoDatos />
 
         {error && (
           <p role="alert" className="text-label text-status-sold">

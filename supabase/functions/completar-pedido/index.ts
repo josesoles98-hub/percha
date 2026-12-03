@@ -18,6 +18,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 
+import { avisarCompraAMeta, datosDelNavegador } from '../_shared/meta-compra.ts';
+
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -29,6 +31,8 @@ const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY');
 if (VAPID_SUBJECT && VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 }
+
+const ORIGENES = ['anuncio', 'grupo', 'amigo', 'tiktok', 'otro'];
 
 const PACKAGE_TYPES = ['SOBRE', 'PAQUETE XXS', 'PAQUETE XS', 'PAQUETE S', 'PAQUETE M', 'PAQUETE L'];
 
@@ -131,6 +135,8 @@ async function manejarPost(req: Request) {
   const packageType = packageTypeRaw && PACKAGE_TYPES.includes(packageTypeRaw) ? packageTypeRaw : null;
   const packagesCountRaw = Number(form.get('packagesCount')?.toString() || 1);
   const packagesCount = Number.isInteger(packagesCountRaw) && packagesCountRaw > 0 ? packagesCountRaw : 1;
+  const origenRaw = form.get('origen')?.toString();
+  const origen = origenRaw && ORIGENES.includes(origenRaw) ? origenRaw : null;
 
   if (!docNumber || !phone || !destinyAgencyId || !packageType) {
     return json({ error: 'Faltan datos: documento, teléfono, agencia y tipo de paquete.' }, 400);
@@ -165,10 +171,20 @@ async function manejarPost(req: Request) {
 
   await supabase
     .from('orders')
-    .update({ customer_data_submitted_at: new Date().toISOString() })
+    .update({ customer_data_submitted_at: new Date().toISOString(), ...(origen ? { origen } : {}) })
     .eq('id', orderId);
 
   await avisarATienda(pedido.store_id, pedido.code);
+
+  await avisarCompraAMeta(supabase, {
+    storeId: pedido.store_id,
+    orderId,
+    telefono: phone,
+    nombre: (pedido.customers as { full_name?: string } | null)?.full_name ?? null,
+    fbp: form.get('fbp')?.toString() ?? null,
+    fbc: form.get('fbc')?.toString() ?? null,
+    ...datosDelNavegador(req),
+  });
 
   return json({ ok: true });
 }

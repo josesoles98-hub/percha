@@ -11,6 +11,7 @@ import {
   type DatosPedidoPublico,
 } from '@/lib/completar';
 import { prepararFoto } from '@/lib/photos/prepare';
+import { AvisoDatos, ComoNosConociste, cookiesMeta, type Origen } from '@/components/registrar/ComoNosConociste';
 
 const TIPOS_DOC: DocType[] = ['DNI', 'RUC', 'CE'];
 
@@ -46,6 +47,7 @@ export function CompletarForm({
   const MAX_FOTOS = 20;
   const [fotos, setFotos] = useState<Array<{ blob: Blob; previewUrl: string }>>([]);
   const [procesandoFoto, setProcesandoFoto] = useState(false);
+  const [origen, setOrigen] = useState<Origen | null>(null);
 
   const [enviando, setEnviando] = useState(false);
   const [enviado, setEnviado] = useState(false);
@@ -139,6 +141,10 @@ export function CompletarForm({
     form.set('destinyAgencyId', String(agencia.id));
     form.set('packageType', paquete);
     form.set('packagesCount', '1');
+    if (origen) form.set('origen', origen);
+    const { fbp, fbc } = cookiesMeta();
+    if (fbp) form.set('fbp', fbp);
+    if (fbc) form.set('fbc', fbc);
     fotos.forEach((f, i) => form.append('fotos', f.blob, `foto-${i + 1}.jpg`));
 
     const { ok, error: errorEnvio } = await enviarDatosPedido(orderId, form);
@@ -401,6 +407,10 @@ export function CompletarForm({
             )}
           </div>
         </div>
+
+        <ComoNosConociste valor={origen} onCambio={setOrigen} />
+
+        <AvisoDatos />
 
         {error && (
           <p role="alert" className="text-label text-status-sold">

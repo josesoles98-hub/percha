@@ -40,6 +40,7 @@ export default async function MasPage() {
         <Fila href="/reservas" icono="📲" etiqueta="Reservas por pagar (recordar)" />
         <Fila href="/agente" icono="🤖" etiqueta="Agente IA (WhatsApp)" />
         {membresia.role === 'owner' && <Fila href="/ganancias" icono="💰" etiqueta="Ganancias" />}
+        {membresia.role === 'owner' && <Fila href="/anuncios" icono="📣" etiqueta="Anuncios vs ventas" />}
         <Fila href="/clientes" icono="👥" etiqueta="Clientes" />
         <Fila href="/carga-rapida" icono="📦" etiqueta="Carga rápida (varias prendas)" />
         <Fila href="/pendientes" icono="🏷️" etiqueta="Poner precio, talla y marca" />

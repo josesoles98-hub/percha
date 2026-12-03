@@ -11,6 +11,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 
+import { avisarCompraAMeta, datosDelNavegador } from '../_shared/meta-compra.ts';
+
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -22,6 +24,8 @@ const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY');
 if (VAPID_SUBJECT && VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 }
+
+const ORIGENES = ['anuncio', 'grupo', 'amigo', 'tiktok', 'otro'];
 
 const PACKAGE_TYPES = ['SOBRE', 'PAQUETE XXS', 'PAQUETE XS', 'PAQUETE S', 'PAQUETE M', 'PAQUETE L'];
 
@@ -94,6 +98,8 @@ async function manejarPost(req: Request) {
   const packagesCountRaw = Number(form.get('packagesCount')?.toString() || 1);
   const packagesCount = Number.isInteger(packagesCountRaw) && packagesCountRaw > 0 ? packagesCountRaw : 1;
   const nota = form.get('nota')?.toString().trim() || null;
+  const origenRaw = form.get('origen')?.toString();
+  const origen = origenRaw && ORIGENES.includes(origenRaw) ? origenRaw : null;
 
   if (!fullName || !docNumber || !phone || !destinyAgencyId || !packageType) {
     return json({ error: 'Faltan datos: nombre, documento, teléfono, agencia y tipo de paquete.' }, 400);
@@ -159,7 +165,7 @@ async function manejarPost(req: Request) {
   if (reusarPedidoId) {
     const { data: actualizado, error: actualizarError } = await supabase
       .from('orders')
-      .update({ notes: nota, customer_data_submitted_at: ahora })
+      .update({ notes: nota, customer_data_submitted_at: ahora, ...(origen ? { origen } : {}) })
       .eq('id', reusarPedidoId)
       .select('id, code')
       .single();
@@ -186,6 +192,7 @@ async function manejarPost(req: Request) {
         status: 'draft',
         notes: nota,
         customer_data_submitted_at: ahora,
+        origen,
       })
       .select('id, code')
       .single();
@@ -221,6 +228,16 @@ async function manejarPost(req: Request) {
   );
 
   await avisarATienda(storeId, pedido.code, fullName, esCorreccion);
+
+  await avisarCompraAMeta(supabase, {
+    storeId,
+    orderId: pedido.id,
+    telefono: phone,
+    nombre: fullName,
+    fbp: form.get('fbp')?.toString() ?? null,
+    fbc: form.get('fbc')?.toString() ?? null,
+    ...datosDelNavegador(req),
+  });
 
   return json({ ok: true, code: pedido.code, esCorreccion });
 }
