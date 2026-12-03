@@ -32,6 +32,7 @@ export default async function GorrasPage() {
         .in('item_id', filas.map((g) => g.id))
         .eq('position', 1)
     : { data: [] };
+  const { data: marcas } = await supabase.from('brands').select('name').eq('store_id', storeId).order('name');
   const portadaDe = new Map((fotos ?? []).map((f) => [f.item_id as string, f.thumb_path as string | null]));
 
   type Fila = {
@@ -67,7 +68,12 @@ export default async function GorrasPage() {
       <p className="mt-1 text-label text-muted">
         {gorras.length} gorras · {gorras.filter((g) => !g.precioCents).length} sin precio
       </p>
-      <PreciosGorras gorras={gorras} simbolo={store.currencySymbol} />
+      <PreciosGorras
+        gorras={gorras}
+        simbolo={store.currencySymbol}
+        storeId={storeId}
+        marcas={(marcas ?? []).map((m) => m.name as string)}
+      />
     </main>
   );
 }

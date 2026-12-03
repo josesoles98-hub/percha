@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 
-import { actualizarPrenda } from '@/lib/data/mutations';
+import { actualizarPrenda, crearMarca } from '@/lib/data/mutations';
 import { createClient } from '@/lib/supabase/client';
 
 export type GorraFila = {
@@ -22,7 +22,17 @@ const RAPIDOS = [40, 50, 60, 70, 80, 90];
  * Lista de gorras con su foto de adelante y un campo de precio. Se guarda al
  * tocar un precio rápido o «Guardar». Primero salen las que no tienen precio.
  */
-export function PreciosGorras({ gorras, simbolo }: { gorras: GorraFila[]; simbolo: string }) {
+export function PreciosGorras({
+  gorras,
+  simbolo,
+  storeId,
+  marcas,
+}: {
+  gorras: GorraFila[];
+  simbolo: string;
+  storeId: string;
+  marcas: string[];
+}) {
   const [filtro, setFiltro] = useState<'sin' | 'todas'>('sin');
   const [precios, setPrecios] = useState<Record<string, number>>(
     Object.fromEntries(gorras.map((g) => [g.id, g.precioCents])),
@@ -52,12 +62,19 @@ export function PreciosGorras({ gorras, simbolo }: { gorras: GorraFila[]; simbol
 
       {lista.length === 0 && <p className="mt-8 text-center text-muted">Todas las gorras ya tienen precio 🙌</p>}
 
+      <datalist id="marcas-gorras">
+        {marcas.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+
       <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {lista.map((g) => (
           <Tarjeta
             key={g.id}
             gorra={g}
             simbolo={simbolo}
+            storeId={storeId}
             precioCents={precios[g.id] ?? 0}
             alGuardar={(c) => setPrecios((p) => ({ ...p, [g.id]: c }))}
           />
@@ -70,28 +87,51 @@ export function PreciosGorras({ gorras, simbolo }: { gorras: GorraFila[]; simbol
 function Tarjeta({
   gorra: g,
   simbolo,
+  storeId,
   precioCents,
   alGuardar,
 }: {
   gorra: GorraFila;
   simbolo: string;
+  storeId: string;
   precioCents: number;
   alGuardar: (cents: number) => void;
 }) {
   const [texto, setTexto] = useState(precioCents ? String(precioCents / 100) : '');
+  const [marca, setMarca] = useState(g.marca ?? '');
+  const [marcaGuardada, setMarcaGuardada] = useState(g.marca ?? '');
   const [estado, setEstado] = useState<'quieto' | 'guardando' | 'ok' | 'error'>('quieto');
 
+  /** Guarda el precio (si hay uno válido) y la marca (si cambió). */
   async function guardar(soles: number) {
-    if (!Number.isFinite(soles) || soles <= 0) return;
-    const cents = Math.round(soles * 100);
-    setTexto(String(soles));
+    const supabase = createClient();
+    const hayPrecio = Number.isFinite(soles) && soles > 0;
+    const nuevaMarca = marca.trim();
+    const cambiaMarca = nuevaMarca !== '' && nuevaMarca !== marcaGuardada;
+    if (!hayPrecio && !cambiaMarca) return;
     setEstado('guardando');
-    const { error } = await actualizarPrenda(createClient(), g.id, { priceCents: cents });
+
+    const cambios: { priceCents?: number; brandId?: string } = {};
+    if (hayPrecio) {
+      cambios.priceCents = Math.round(soles * 100);
+      setTexto(String(soles));
+    }
+    if (cambiaMarca) {
+      const { data: m, error: errMarca } = await crearMarca(supabase, storeId, nuevaMarca);
+      if (errMarca || !m) {
+        setEstado('error');
+        return;
+      }
+      cambios.brandId = m.id;
+      setMarca(m.name);
+    }
+    const { error } = await actualizarPrenda(supabase, g.id, cambios);
     if (error) {
       setEstado('error');
       return;
     }
-    alGuardar(cents);
+    if (cambios.priceCents) alGuardar(cambios.priceCents);
+    if (cambiaMarca) setMarcaGuardada(nuevaMarca);
     setEstado('ok');
   }
 
@@ -106,9 +146,22 @@ function Tarjeta({
       <div className="p-2.5">
         <p className="truncate text-label font-semibold">
           {g.code.replace('PR-000', '')}
-          {g.marca && <span className="font-normal text-muted"> · {g.marca}</span>}
         </p>
         {g.reservada && <p className="text-caption text-status-reserved">Reservada</p>}
+        <input
+          list="marcas-gorras"
+          value={marca}
+          onChange={(e) => {
+            setMarca(e.target.value);
+            setEstado('quieto');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void guardar(Number(texto.replace(',', '.')));
+          }}
+          placeholder="Marca"
+          aria-label={`Marca de ${g.code}`}
+          className="tap mt-1.5 w-full rounded-[--radius-control] border border-line bg-bg px-2 py-1.5 text-label outline-none focus:border-accent"
+        />
         <div className="mt-2 flex items-center gap-1.5">
           <span className="text-label text-muted">{simbolo}</span>
           <input
@@ -128,7 +181,7 @@ function Tarjeta({
           <button
             type="button"
             onClick={() => void guardar(Number(texto.replace(',', '.')))}
-            disabled={estado === 'guardando' || !texto.trim()}
+            disabled={estado === 'guardando' || (!texto.trim() && marca.trim() === marcaGuardada)}
             className="tap shrink-0 rounded-[--radius-control] bg-accent px-2.5 py-1.5 text-label font-semibold text-accent-ink disabled:opacity-40"
           >
             {estado === 'guardando' ? '…' : estado === 'ok' ? '✓' : 'Guardar'}
