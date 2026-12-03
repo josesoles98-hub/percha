@@ -17,6 +17,7 @@ import {
   type MensajeDeChat,
 } from "@/lib/data/chats";
 import { createClient } from "@/lib/supabase/client";
+import { InterruptorAgente } from "@/components/agente/InterruptorAgente";
 
 /** Cada cuánto se refresca mientras la pantalla está a la vista. */
 const CADA_LISTA_MS = 5000;
@@ -150,6 +151,9 @@ export function ChatsApp({ storeId }: { storeId: string }) {
           <span className="text-caption text-muted">
             {error ? "⚠️ Sin conexión" : chats ? "🟢 En vivo" : "Cargando…"}
           </span>
+        </div>
+        <div className="mt-3">
+          <InterruptorAgente storeId={storeId} />
         </div>
         <div className="mt-3 grid grid-cols-2 rounded-full border border-line bg-surface p-1 text-label">
           {(

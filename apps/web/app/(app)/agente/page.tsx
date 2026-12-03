@@ -5,6 +5,7 @@ import { AgenteBandeja } from '@/components/agente/AgenteBandeja';
 import { getAjustesAgente, listarPendientes, listarRecientes } from '@/lib/data/agente';
 import { getMembresia } from '@/lib/data/tienda-activa';
 import { createClient } from '@/lib/supabase/server';
+import { InterruptorAgente } from '@/components/agente/InterruptorAgente';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +45,7 @@ export default async function AgentePage() {
           </Link>
         )}
       </header>
+      {ajustes?.enabled && <InterruptorAgente storeId={membresia.storeId} />}
 
       {!ajustes && (
         <p className="mb-4 rounded-[--radius-card] bg-surface p-4 text-label text-muted">
