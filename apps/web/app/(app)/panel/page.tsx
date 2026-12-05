@@ -28,7 +28,7 @@ export default async function PanelPage() {
 
   const esDueña = role === 'owner';
 
-  const [statsRes, recientesRes, vendidasRes, gananciaHoy] = await Promise.all([
+  const [statsRes, recientesRes, vendidasRes, gananciaHoy, vencidasRes] = await Promise.all([
     supabase.rpc('dashboard_stats', { p_store_id: storeId }),
     supabase
       .from('items')
@@ -48,6 +48,7 @@ export default async function PanelPage() {
     // Los gastos son solo de la dueña (RLS): pedirlo si no lo es devolvería
     // todo en cero, así que ni se consulta.
     esDueña ? obtenerGananciaHoy(supabase, storeId, store.timezone) : null,
+    supabase.rpc('reservas_por_revisar', { p_store: storeId }),
   ]);
 
   const crudo = (statsRes.data ?? {}) as Record<string, number>;
@@ -157,6 +158,16 @@ export default async function PanelPage() {
           }
         />
       </section>
+
+      {(vencidasRes.data?.length ?? 0) > 0 && (
+        <Link
+          href="/vencidas"
+          className="tap mt-3 block rounded-[--radius-card] border-2 border-status-reserved bg-surface p-4 font-semibold"
+        >
+          ⏰ {vencidasRes.data?.length} reservas vencidas por revisar ›
+          <span className="block text-caption font-normal text-muted">¿Pagaron o vuelven al catálogo?</span>
+        </Link>
+      )}
 
       {stats.reserved > 0 && (
         <Link
