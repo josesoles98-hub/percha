@@ -51,7 +51,30 @@ export const COLUMNAS = [
   'LARGO',
   'PESO',
   'CANTIDAD',
+  'COBRO SEGURO',
+  'DECLARACION JURADA',
 ] as const;
+
+/**
+ * Lo que va en DECLARACION JURADA (columna nueva del formato Pro de
+ * diciembre 2026). Tiene que ser exactamente uno de los valores del
+ * desplegable de la plantilla (Hoja2!K2:K9).
+ */
+export const DECLARACION_JURADA = 'ROPA (USO PERSONAL)';
+
+/**
+ * Medidas estándar por tipo de paquete (alto, ancho, largo en metros y
+ * peso en kg). Son las mismas que calcula la plantilla con sus fórmulas;
+ * se usan cuando el envío no trae medidas propias.
+ */
+export const MEDIDAS_POR_PAQUETE: Record<PackageType, [number, number, number, number]> = {
+  SOBRE: [0.1, 0.1, 0.15, 0],
+  'PAQUETE XXS': [0.15, 0.1, 0.1, 0.25],
+  'PAQUETE XS': [0.2, 0.15, 0.12, 0.5],
+  'PAQUETE S': [0.3, 0.3, 0.12, 2],
+  'PAQUETE M': [0.3, 0.24, 0.2, 5],
+  'PAQUETE L': [0.42, 0.3, 0.23, 10],
+};
 
 export type DocType = 'DNI' | 'RUC' | 'CE';
 
@@ -88,7 +111,7 @@ export interface ProblemaEnvio {
   mensaje: string;
 }
 
-/** Una fila del Excel: 13 celdas en el orden de COLUMNAS. */
+/** Una fila del Excel: una celda por cada una de COLUMNAS, en orden. */
 export type FilaEnvio = (string | number)[];
 
 const LARGO_DOC: Record<DocType, { min: number; max: number; soloDigitos: boolean; nombre: string }> = {
@@ -153,8 +176,18 @@ export function validarEnvios(envios: readonly EnvioParaExportar[]): ProblemaEnv
     const telefono = normalizarTelefono(envio.phone ?? '');
     if (telefono === '') {
       anotar(envio, 'phone', `Falta el teléfono de ${quien}.`);
-    } else if (telefono.replace(/\D/g, '').length < 6) {
-      anotar(envio, 'phone', `El teléfono de ${quien} parece incompleto.`);
+    } else {
+      // Shalom rechaza el archivo entero si un celular no tiene 9 dígitos.
+      const digitos = telefono.replace(/\D/g, '').replace(/^51(\d{9})$/, '$1');
+      if (digitos.length < 9) {
+        anotar(
+          envio,
+          'phone',
+          `El teléfono de ${quien} parece incompleto: tiene ${digitos.length} dígitos y Shalom pide 9.`,
+        );
+      } else if (digitos.length > 9) {
+        anotar(envio, 'phone', `El teléfono de ${quien} tiene ${digitos.length} dígitos y Shalom pide 9.`);
+      }
     }
 
     if (!envio.originAgency) {
@@ -206,6 +239,11 @@ export function enviosValidos<T extends EnvioParaExportar>(
  * empezar por cero y Excel se lo comería si lo tratara como número.
  */
 export function construirFila(envio: EnvioParaExportar): FilaEnvio {
+  const sinMedidas =
+    !envio.heightCm && !envio.widthCm && !envio.lengthCm && !envio.weightKg;
+  const [alto, ancho, largo, peso] = sinMedidas
+    ? (MEDIDAS_POR_PAQUETE[envio.packageType] ?? [0, 0, 0, 0])
+    : [envio.heightCm, envio.widthCm, envio.lengthCm, envio.weightKg];
   return [
     (envio.docNumber ?? '').trim(),
     normalizarTelefono(envio.phone ?? ''),
@@ -215,11 +253,14 @@ export function construirFila(envio: EnvioParaExportar): FilaEnvio {
     envio.originAgency ?? '',
     envio.destinyAgency ?? '',
     envio.packageType,
-    envio.heightCm,
-    envio.widthCm,
-    envio.lengthCm,
-    envio.weightKg,
+    alto,
+    ancho,
+    largo,
+    peso,
     envio.packagesCount,
+    // COBRO SEGURO: vacío, no se cobra contra entrega.
+    '',
+    DECLARACION_JURADA,
   ];
 }
 

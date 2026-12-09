@@ -65,6 +65,7 @@ describe('generación del Excel de Shalom', () => {
     expect(String(hoja.getRow(3).getCell(1).value)).toBe('45889210');
     expect(String(hoja.getRow(3).getCell(7).value)).toBe('TRUJILLO');
     expect(hoja.getRow(3).getCell(13).value).toBe(1);
+    expect(hoja.getRow(3).getCell(15).value).toBe('ROPA (USO PERSONAL)');
   });
 
   it('separa un envío de varios paquetes en una fila por paquete', async () => {
@@ -109,6 +110,7 @@ describe('generación del Excel de Shalom', () => {
     const hoja = libro.getWorksheet('Hoja1')!;
     expect(String(hoja.getRow(1).getCell(1).value)).toBe('DESTINATARIO (DOC)');
     expect(String(hoja.getRow(1).getCell(13).value)).toBe('CANTIDAD');
+    expect(String(hoja.getRow(1).getCell(15).value)).toBe('DECLARACION JURADA');
   });
 
   it('borra las filas de ejemplo que trae la plantilla', async () => {
@@ -118,7 +120,7 @@ describe('generación del Excel de Shalom', () => {
     const hoja = (await releer(archivo!.blob)).getWorksheet('Hoja1')!;
 
     for (const fila of [3, 50, 200, 500]) {
-      for (let columna = 1; columna <= 13; columna += 1) {
+      for (let columna = 1; columna <= 15; columna += 1) {
         expect(hoja.getRow(fila).getCell(columna).value ?? null).toBeNull();
       }
     }

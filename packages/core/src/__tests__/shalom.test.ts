@@ -39,7 +39,7 @@ function envio(cambios: Partial<EnvioParaExportar> = {}): EnvioParaExportar {
 }
 
 describe('formato del archivo de Shalom', () => {
-  it('mantiene las 13 columnas del archivo real, en orden', () => {
+  it('mantiene las 15 columnas del archivo real, en orden', () => {
     // Si Shalom cambia la plantilla, este test es el que avisa.
     expect(COLUMNAS).toEqual([
       'DESTINATARIO (DOC)',
@@ -55,6 +55,8 @@ describe('formato del archivo de Shalom', () => {
       'LARGO',
       'PESO',
       'CANTIDAD',
+      'COBRO SEGURO',
+      'DECLARACION JURADA',
     ]);
   });
 
@@ -114,6 +116,9 @@ describe('validarEnvios', () => {
   it('detecta el teléfono que falta y el incompleto', () => {
     expect(validarEnvios([envio({ phone: null })])[0]?.campo).toBe('phone');
     expect(validarEnvios([envio({ phone: '12345' })])[0]?.mensaje).toContain('incompleto');
+    // Shalom rechaza el archivo si un celular no tiene 9 dígitos.
+    expect(validarEnvios([envio({ phone: '98765432' })])[0]?.campo).toBe('phone');
+    expect(validarEnvios([envio({ phone: '51987654321' })])).toEqual([]);
   });
 
   it('avisa si no hay agencia de origen configurada', () => {
@@ -157,11 +162,13 @@ describe('construirFila', () => {
       'OVALO DE LA FAMILIA',
       'JAEN',
       'PAQUETE XS',
-      0,
-      0,
-      0,
-      0,
+      0.2,
+      0.15,
+      0.12,
+      0.5,
       1,
+      '',
+      'ROPA (USO PERSONAL)',
     ]);
   });
 
