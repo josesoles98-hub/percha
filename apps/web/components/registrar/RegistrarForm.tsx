@@ -7,6 +7,7 @@ import { LogoTienda } from '@/components/LogoTienda';
 import { obtenerDatosTienda, registrarPedido, type Agencia, type DatosTiendaPublico } from '@/lib/registrar';
 import { prepararFoto } from '@/lib/photos/prepare';
 import { AvisoDatos, ComoNosConociste, cookiesMeta, type Origen } from '@/components/registrar/ComoNosConociste';
+import { AvisoFaltaFoto, FotosDeLaCompra, ID_SECCION_FOTOS } from '@/components/registrar/FotosDeLaCompra';
 
 const TIPOS_DOC: DocType[] = ['DNI', 'RUC', 'CE'];
 // Sin descripción de texto, la foto es la única forma de decir qué compró:
@@ -35,6 +36,9 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
 
   const [fotos, setFotos] = useState<Array<{ blob: Blob; previewUrl: string }>>([]);
   const [procesandoFoto, setProcesandoFoto] = useState(false);
+  // La foto es obligatoria: si toca el botón sin foto, aviso grande y la sección en rojo.
+  const [avisoSinFoto, setAvisoSinFoto] = useState(false);
+  const [intentoSinFoto, setIntentoSinFoto] = useState(false);
   const [origen, setOrigen] = useState<Origen | null>(null);
 
   const [enviando, setEnviando] = useState(false);
@@ -107,12 +111,28 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
     }
   }
 
+  function agregarDesdeAviso(files: FileList) {
+    setAvisoSinFoto(false);
+    void agregarFotos(files);
+    setTimeout(() => document.getElementById(ID_SECCION_FOTOS)?.scrollIntoView({ behavior: 'smooth' }), 60);
+  }
+
+  function cerrarAvisoSinFoto() {
+    setAvisoSinFoto(false);
+    setTimeout(() => document.getElementById(ID_SECCION_FOTOS)?.scrollIntoView({ behavior: 'smooth' }), 60);
+  }
+
   function quitarFoto(indice: number) {
     setFotos((previas) => previas.filter((_, i) => i !== indice));
   }
 
   async function enviar() {
     if (!puedeEnviar || !agencia) return;
+    if (fotos.length === 0) {
+      setIntentoSinFoto(true);
+      setAvisoSinFoto(true);
+      return;
+    }
     setEnviando(true);
     setError(null);
 
@@ -356,55 +376,15 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
           </p>
         </div>
 
-        <div>
-          <span className="mb-1.5 block text-label">Fotos de lo que compraste</span>
-          <p className="mb-2 text-caption text-muted">
-            Ayuda a {datos.storeName} a reconocer tu pedido al empacarlo — puedes subir varias.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {fotos.map((f, indice) => (
-              <div key={indice} className="relative w-24">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={f.previewUrl}
-                  alt=""
-                  className="aspect-[3/4] w-full rounded-[--radius-card] object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={() => quitarFoto(indice)}
-                  aria-label="Quitar foto"
-                  className="tap absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-caption text-white"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-
-            {fotos.length < MAX_FOTOS && (
-              <label className="tap flex aspect-[3/4] w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-[--radius-card] border border-dashed border-line bg-surface text-caption text-muted">
-                {procesandoFoto ? (
-                  'Cargando…'
-                ) : (
-                  <>
-                    <span aria-hidden>📷</span>
-                    <span>Agregar</span>
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files?.length) void agregarFotos(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            )}
-          </div>
-        </div>
+        <FotosDeLaCompra
+          fotos={fotos}
+          procesando={procesandoFoto}
+          max={MAX_FOTOS}
+          resaltar={intentoSinFoto}
+          tienda={datos.storeName}
+          onAgregar={(files) => void agregarFotos(files)}
+          onQuitar={quitarFoto}
+        />
 
         <ComoNosConociste valor={origen} onCambio={setOrigen} />
 
@@ -419,12 +399,14 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
         <button
           type="button"
           onClick={() => void enviar()}
-          disabled={!puedeEnviar}
+          disabled={!puedeEnviar || procesandoFoto}
           className="tap w-full rounded-[--radius-control] bg-accent px-4 py-3.5 font-semibold text-accent-ink disabled:opacity-40"
         >
           {enviando ? 'Registrando…' : 'Registrar mi pedido'}
         </button>
       </div>
+
+      {avisoSinFoto && <AvisoFaltaFoto onCerrar={cerrarAvisoSinFoto} onAgregar={agregarDesdeAviso} />}
 
       {selectorAbierto && (
         <div
