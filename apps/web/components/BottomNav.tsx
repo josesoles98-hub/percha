@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+import { DiagVista } from './DiagVista';
+
 /**
  * Barra inferior fija.
  *
@@ -67,6 +69,8 @@ export function BottomNav({ alertas = 0 }: { alertas?: number }) {
           );
         })}
       </ul>
+      {/* Temporal: números para diagnosticar la barra flotante en iPhone */}
+      <DiagVista />
     </nav>
   );
 }
