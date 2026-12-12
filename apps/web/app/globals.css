@@ -131,6 +131,17 @@ select {
   padding-top: max(0.5rem, env(safe-area-inset-top));
 }
 
+/* Barras fijas en iPhone: cuando iOS no devuelve la vista a su sitio al cerrar
+   el teclado, ArreglarVistaIOS mide el desfase y estas utilidades devuelven la
+   barra a su borde. Sin desfase valen 0 y no cambian nada. */
+@utility fija-abajo {
+  translate: 0 var(--ios-abajo, 0px);
+}
+
+@utility fija-arriba {
+  top: var(--ios-arriba, 0px);
+}
+
 /* Objetivo táctil mínimo de 44×44 pt. Sin excepciones.
    El pequeño encogimiento al tocar es la única animación que se aplica
    a TODA la app de una sola vez: confirma que el toque registró antes

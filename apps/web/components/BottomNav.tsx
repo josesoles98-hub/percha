@@ -36,7 +36,7 @@ export function BottomNav({ alertas = 0 }: { alertas?: number }) {
   return (
     <nav
       aria-label="Navegación principal"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 pb-safe backdrop-blur"
+      className="fija-abajo fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 pb-safe backdrop-blur"
     >
       <ul className="mx-auto flex max-w-3xl">
         {PESTANAS.map((pestana) => {

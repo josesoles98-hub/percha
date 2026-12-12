@@ -271,7 +271,7 @@ export function InventoryGrid({
 
       {modoSeleccion && (
         // z-50: por encima de la barra de navegación inferior (z-40).
-        <div className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/95 px-3 py-3 pb-safe backdrop-blur">
+        <div className="fija-abajo fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/95 px-3 py-3 pb-safe backdrop-blur">
           <div className="mx-auto flex max-w-6xl gap-2">
             <button
               type="button"

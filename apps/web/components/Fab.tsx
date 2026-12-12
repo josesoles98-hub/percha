@@ -23,7 +23,7 @@ export function Fab() {
     <Link
       href="/nueva"
       aria-label="Subir prenda"
-      className="fixed bottom-20 right-4 z-50 flex size-16 items-center justify-center rounded-full bg-accent text-3xl font-light text-accent-ink shadow-float transition-transform active:scale-95"
+      className="fija-abajo fixed bottom-20 right-4 z-50 flex size-16 items-center justify-center rounded-full bg-accent text-3xl font-light text-accent-ink shadow-float transition-transform active:scale-95"
       style={{ bottom: 'calc(4.5rem + env(safe-area-inset-bottom))' }}
     >
       <span aria-hidden>+</span>

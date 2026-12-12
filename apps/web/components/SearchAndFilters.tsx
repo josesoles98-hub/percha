@@ -141,7 +141,7 @@ export function SearchAndFilters({
 
   return (
     <>
-      <div className="sticky top-0 z-30 -mx-4 bg-bg/95 px-4 pb-2 pt-safe backdrop-blur">
+      <div className="fija-arriba sticky z-30 -mx-4 bg-bg/95 px-4 pb-2 pt-safe backdrop-blur">
         <div className="relative">
           <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden>
             🔍

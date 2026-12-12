@@ -315,7 +315,7 @@ export function PedidosLista({
         // z-50: por encima de la barra de navegación inferior (z-40) — con el
         // mismo z-index, la de navegación queda pintada después en el layout
         // y esta tapaba por completo los botones de abajo.
-        <div className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/95 px-3 py-3 pb-safe backdrop-blur">
+        <div className="fija-abajo fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/95 px-3 py-3 pb-safe backdrop-blur">
           <div className="mx-auto flex max-w-3xl gap-1.5">
             <button
               type="button"

@@ -845,7 +845,7 @@ export function CatalogoCliente({
 
       {/* Mirando los packs: que nadie se vaya sin saber que hay mucha más ropa suelta */}
       {vista === 'packs' && guardadasVivas.length === 0 && !abierta && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
+        <div className="fija-abajo fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
           <button
             type="button"
             onClick={() => verStock(null)}
@@ -858,7 +858,7 @@ export function CatalogoCliente({
 
       {/* Guardadas: pedirlas todas juntas */}
       {guardadasVivas.length > 0 && !abierta && (
-        <div className="cat-sube fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
+        <div className="cat-sube fija-abajo fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 px-4 pb-safe pt-3 backdrop-blur">
           {promo && (
             <p className="cat-etiqueta mx-auto mb-2 max-w-6xl text-center text-[0.6875rem]">
               🚚 {guardadasVivas.length >= 2 ? 'Tu envío es gratis' : 'Agrega 1 más y tu envío es gratis'}
