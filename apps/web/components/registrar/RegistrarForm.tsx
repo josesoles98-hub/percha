@@ -63,10 +63,11 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
   const [confirmoAviso, setConfirmoAviso] = useState(false);
 
   // Premio del registro: gorras a precio especial (Más › Premio del registro).
-  // Se piden recién al registrar, para mostrar el stock del momento.
+  // Se piden al abrir (para el aviso de arriba) y otra vez al registrar, para
+  // mostrar el stock del momento.
   const [premio, setPremio] = useState<GorraDelPremio[]>([]);
   useEffect(() => {
-    if (!codigo || fueCorreccion) return;
+    if (fueCorreccion) return;
     let cancelado = false;
     void obtenerPremio(storeId).then((g) => {
       if (!cancelado) setPremio(g);
@@ -302,6 +303,11 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
         <p className="mt-1 text-label text-muted">
           Pon tus datos y sube una foto de lo que compraste, para poder enviártelo.
         </p>
+        {premio.length > 0 && (
+          <p className="mt-3 rounded-[--radius-control] border-2 border-[#f5c542] bg-[#fff8e1] px-3 py-2 text-label font-bold text-[#111]">
+            🎁 Al registrarte desbloqueas un premio por tu compra
+          </p>
+        )}
       </header>
 
       <div className="space-y-5">
