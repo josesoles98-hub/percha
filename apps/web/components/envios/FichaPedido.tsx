@@ -181,6 +181,12 @@ export function FichaPedido({
         {ETIQUETA[pedido.status]} · {formatDateTime(pedido.createdAt)}
       </p>
 
+      {pedido.notes && (
+        <p className="mt-3 rounded-[--radius-card] border-2 border-amber-400 bg-amber-50 px-3 py-2 text-label font-semibold text-ink">
+          {pedido.notes}
+        </p>
+      )}
+
       {/* ── Cliente ─────────────────────────────────────────────────── */}
       <section className="mt-6 rounded-[--radius-card] border border-line bg-surface p-4">
         <h2 className="text-caption font-medium uppercase tracking-wide text-muted">Cliente</h2>

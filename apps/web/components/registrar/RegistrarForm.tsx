@@ -15,7 +15,7 @@ import {
 import { prepararFoto } from '@/lib/photos/prepare';
 import { AvisoDatos, ComoNosConociste, cookiesMeta, type Origen } from '@/components/registrar/ComoNosConociste';
 import { AvisoFaltaFoto, FotosDeLaCompra, ID_SECCION_FOTOS } from '@/components/registrar/FotosDeLaCompra';
-import { PremioGorra } from '@/components/registrar/PremioGorra';
+import { dinero, PremioGorra } from '@/components/registrar/PremioGorra';
 
 const TIPOS_DOC: DocType[] = ['DNI', 'RUC', 'CE'];
 // Sin descripción de texto, la foto es la única forma de decir qué compró:
@@ -63,11 +63,10 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
   const [confirmoAviso, setConfirmoAviso] = useState(false);
 
   // Premio del registro: gorras a precio especial (Más › Premio del registro).
-  // Se piden al abrir (para el aviso de arriba) y otra vez al registrar, para
-  // mostrar el stock del momento.
+  // Se elige dentro del formulario, antes de «Registrar mi pedido».
   const [premio, setPremio] = useState<GorraDelPremio[]>([]);
+  const [gorraPremioId, setGorraPremioId] = useState<string | null>(null);
   useEffect(() => {
-    if (fueCorreccion) return;
     let cancelado = false;
     void obtenerPremio(storeId).then((g) => {
       if (!cancelado) setPremio(g);
@@ -75,7 +74,11 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
     return () => {
       cancelado = true;
     };
-  }, [codigo, fueCorreccion, storeId]);
+  }, [storeId]);
+  const gorraPremio = premio.find((g) => g.id === gorraPremioId) ?? null;
+  const textoGorraPremio = gorraPremio
+    ? `${gorraPremio.code}${gorraPremio.marca ? ` (${gorraPremio.marca})` : ''} a ${gorraPremio.simbolo}${dinero(gorraPremio.premioCents)}`
+    : null;
 
   useEffect(() => {
     if (!avisoTocado || confirmoAviso) return;
@@ -168,6 +171,7 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
     form.set('packageType', paquete);
     form.set('packagesCount', '1');
     if (origen) form.set('origen', origen);
+    if (textoGorraPremio) form.set('nota', `🎁 Premio del registro: quiere la gorra ${textoGorraPremio}`);
     const { fbp, fbc } = cookiesMeta();
     if (fbp) form.set('fbp', fbp);
     if (fbc) form.set('fbc', fbc);
@@ -203,7 +207,9 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
 
   if (codigo) {
     const primerNombre = nombre.trim().split(' ')[0] ?? '';
-    const mensajeWhatsApp = `¡Hola! Soy ${primerNombre}, ya registré mi pedido ${codigo} en ${datos.storeName} ✅`;
+    const mensajeWhatsApp =
+      `¡Hola! Soy ${primerNombre}, ya registré mi pedido ${codigo} en ${datos.storeName} ✅` +
+      (textoGorraPremio && !fueCorreccion ? ` y quiero agregar mi gorra de premio 🎁 ${textoGorraPremio}` : '');
     const linkWhatsApp = datos.whatsappNumber
       ? buildWhatsAppUrl(mensajeWhatsApp, datos.whatsappNumber)
       : null;
@@ -240,6 +246,11 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
             <p className="mt-1 text-caption text-muted">
               Así nos aseguramos de no pasar por alto tu pedido.
             </p>
+            {textoGorraPremio && !fueCorreccion && (
+              <p className="mt-2 rounded-[--radius-control] bg-[#fff8e1] px-2 py-1.5 text-caption font-semibold text-ink">
+                🎁 El mensaje incluye tu gorra {textoGorraPremio}
+              </p>
+            )}
             <a
               href={linkWhatsApp}
               target="_blank"
@@ -282,15 +293,6 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
         {confirmoAviso && (
           <p className="mt-6 text-label font-semibold text-ink">✅ ¡Gracias por avisarnos!</p>
         )}
-
-        {!fueCorreccion && (
-          <PremioGorra
-            gorras={premio}
-            nombre={nombre.trim().split(' ')[0] ?? ''}
-            codigo={codigo}
-            whatsappNumber={datos.whatsappNumber}
-          />
-        )}
       </Centro>
     );
   }
@@ -305,7 +307,7 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
         </p>
         {premio.length > 0 && (
           <p className="mt-3 rounded-[--radius-control] border-2 border-[#f5c542] bg-[#fff8e1] px-3 py-2 text-label font-bold text-[#111]">
-            🎁 Al registrarte desbloqueas un premio por tu compra
+            🎁 Tienes un premio por tu compra: lo ves al final, antes de registrar
           </p>
         )}
       </header>
@@ -426,6 +428,8 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
         <ComoNosConociste valor={origen} onCambio={setOrigen} />
 
         <AvisoDatos />
+
+        <PremioGorra gorras={premio} elegida={gorraPremioId} onElegir={setGorraPremioId} />
 
         {error && (
           <p role="alert" className="text-label text-status-sold">
