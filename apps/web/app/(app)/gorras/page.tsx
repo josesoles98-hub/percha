@@ -64,7 +64,15 @@ export default async function GorrasPage() {
           ‹ Más
         </Link>
       </header>
-      <h1 className="text-title">🧢 Gorras</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-title">🧢 Gorras</h1>
+        <Link
+          href="/gorras/premio"
+          className="tap rounded-full border-2 border-amber-400 bg-amber-50 px-3 py-1.5 text-label font-semibold text-ink"
+        >
+          🎁 Premio del registro
+        </Link>
+      </div>
       <p className="mt-1 text-label text-muted">
         {gorras.length} gorras · {gorras.filter((g) => !g.precioCents).length} sin precio
       </p>

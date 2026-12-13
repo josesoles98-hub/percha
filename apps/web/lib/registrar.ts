@@ -59,3 +59,50 @@ export async function registrarPedido(
     };
   }
 }
+
+/** Una gorra del premio del registro (Más › Premio del registro). */
+export interface GorraDelPremio {
+  id: string;
+  code: string;
+  marca: string | null;
+  precioNormalCents: number;
+  premioCents: number;
+  simbolo: string;
+  thumbPath: string | null;
+}
+
+/**
+ * Gorras que la dueña eligió para el premio y siguen disponibles. Si falla o
+ * no hay ninguna, devuelve [] y el premio simplemente no aparece: nunca debe
+ * estorbar al registro.
+ */
+export async function obtenerPremio(storeId: string): Promise<GorraDelPremio[]> {
+  try {
+    const respuesta = await fetch(`${SUPABASE_URL}/rest/v1/rpc/premio_registro`, {
+      method: 'POST',
+      headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_store: storeId }),
+    });
+    if (!respuesta.ok) return [];
+    const filas = (await respuesta.json()) as Array<{
+      id: string;
+      code: string;
+      marca: string | null;
+      precio_normal_cents: number | null;
+      premio_cents: number;
+      simbolo: string | null;
+      thumb_path: string | null;
+    }>;
+    return filas.map((f) => ({
+      id: f.id,
+      code: f.code,
+      marca: f.marca,
+      precioNormalCents: f.precio_normal_cents ?? 0,
+      premioCents: f.premio_cents,
+      simbolo: f.simbolo ?? 'S/',
+      thumbPath: f.thumb_path,
+    }));
+  } catch {
+    return [];
+  }
+}

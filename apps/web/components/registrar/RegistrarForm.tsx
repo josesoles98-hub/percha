@@ -4,10 +4,18 @@ import { useEffect, useState } from 'react';
 import { buildWhatsAppUrl, PACKAGE_TYPES, validarDocumento, type DocType, type PackageType } from '@percha/core';
 
 import { LogoTienda } from '@/components/LogoTienda';
-import { obtenerDatosTienda, registrarPedido, type Agencia, type DatosTiendaPublico } from '@/lib/registrar';
+import {
+  obtenerDatosTienda,
+  obtenerPremio,
+  registrarPedido,
+  type Agencia,
+  type DatosTiendaPublico,
+  type GorraDelPremio,
+} from '@/lib/registrar';
 import { prepararFoto } from '@/lib/photos/prepare';
 import { AvisoDatos, ComoNosConociste, cookiesMeta, type Origen } from '@/components/registrar/ComoNosConociste';
 import { AvisoFaltaFoto, FotosDeLaCompra, ID_SECCION_FOTOS } from '@/components/registrar/FotosDeLaCompra';
+import { PremioGorra } from '@/components/registrar/PremioGorra';
 
 const TIPOS_DOC: DocType[] = ['DNI', 'RUC', 'CE'];
 // Sin descripción de texto, la foto es la única forma de decir qué compró:
@@ -53,6 +61,20 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
   const [avisoTocado, setAvisoTocado] = useState(false);
   const [mostrarRecordatorio, setMostrarRecordatorio] = useState(false);
   const [confirmoAviso, setConfirmoAviso] = useState(false);
+
+  // Premio del registro: gorras a precio especial (Más › Premio del registro).
+  // Se piden recién al registrar, para mostrar el stock del momento.
+  const [premio, setPremio] = useState<GorraDelPremio[]>([]);
+  useEffect(() => {
+    if (!codigo || fueCorreccion) return;
+    let cancelado = false;
+    void obtenerPremio(storeId).then((g) => {
+      if (!cancelado) setPremio(g);
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, [codigo, fueCorreccion, storeId]);
 
   useEffect(() => {
     if (!avisoTocado || confirmoAviso) return;
@@ -258,6 +280,15 @@ export function RegistrarForm({ storeId }: { storeId: string }) {
 
         {confirmoAviso && (
           <p className="mt-6 text-label font-semibold text-ink">✅ ¡Gracias por avisarnos!</p>
+        )}
+
+        {!fueCorreccion && (
+          <PremioGorra
+            gorras={premio}
+            nombre={nombre.trim().split(' ')[0] ?? ''}
+            codigo={codigo}
+            whatsappNumber={datos.whatsappNumber}
+          />
         )}
       </Centro>
     );

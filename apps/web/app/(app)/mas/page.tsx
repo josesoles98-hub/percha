@@ -49,6 +49,7 @@ export default async function MasPage() {
         <Fila href="/carga-rapida" icono="📦" etiqueta="Carga rápida (varias prendas)" />
         <Fila href="/pendientes" icono="🏷️" etiqueta="Poner precio, talla y marca" />
         <Fila href="/gorras" icono="🧢" etiqueta="Gorras (poner precio)" />
+        <Fila href="/gorras/premio" icono="🎁" etiqueta="Premio del registro (gorras)" />
         <Fila href="/publicar" icono="📣" etiqueta="Publicar" />
         <Fila href="/ajustes" icono="⚙" etiqueta="Ajustes" />
       </div>
