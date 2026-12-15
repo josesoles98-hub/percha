@@ -671,8 +671,19 @@ function Ideas({ datos: d, prendas }: { datos: DatosIdeas; prendas: PrendaPieza[
 
 // ── Publicaciones: se arman en el celular con las fotos reales ──────────
 
-const COLORES = { fondo: '#F4EFE6', tinta: '#151515', acento: '#8C2F1F', suave: '#6B645B' };
-const LETRA = '-apple-system, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif';
+// Estilo editorial: papel cálido, tinta casi negra, serif para los títulos,
+// mayúsculas espaciadas para los datos y fotos con poca saturación y grano
+// suave (que no parezca hecho con IA). Nada de emojis dentro de las imágenes.
+const COLORES = {
+  papel: '#EEE9E0',
+  tinta: '#1D1B18',
+  gris: '#7B746A',
+  linea: '#C9C1B4',
+  crema: 'rgba(238, 233, 224, 0.94)',
+};
+const SERIF = 'ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif';
+const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const MARCA = 'AMERICAN VINTAGE CLUB';
 
 function cargarImagen(urls: (string | null)[]): Promise<HTMLImageElement | null> {
   const lista = urls.filter((u): u is string => Boolean(u));
@@ -689,12 +700,44 @@ function cargarImagen(urls: (string | null)[]): Promise<HTMLImageElement | null>
   });
 }
 
-/** Pinta la imagen cubriendo el recuadro (como object-fit: cover). */
-function cubrir(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
+/** Quita emojis: en una imagen elegante sobran (en el caption sí van). */
+function sinEmojis(texto: string) {
+  return texto
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}️‍]/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Pinta la foto cubriendo el recuadro y le da el tratamiento de la marca:
+ * menos saturación, contraste suave, un toque cálido y grano fino. Se hace
+ * píxel por píxel porque el filtro del canvas no funciona en todos los iPhone.
+ */
+function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
   const escala = Math.max(w / img.width, h / img.height);
   const sw = w / escala;
   const sh = h / escala;
   ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2.6, sw, sh, x, y, w, h);
+  try {
+    const datos = ctx.getImageData(x, y, w, h);
+    const p = datos.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const r = p[i]!;
+      const g = p[i + 1]!;
+      const b = p[i + 2]!;
+      const gris = 0.299 * r + 0.587 * g + 0.114 * b;
+      const grano = (Math.random() - 0.5) * 12;
+      // 62 % del color, contraste 0,92, levantar negros y un toque cálido.
+      const ajustar = (v: number, calido: number) =>
+        Math.max(0, Math.min(255, ((gris + (v - gris) * 0.62 - 128) * 0.92 + 128) * 0.96 + 10 + calido + grano));
+      p[i] = ajustar(r, 4);
+      p[i + 1] = ajustar(g, 1);
+      p[i + 2] = ajustar(b, -5);
+    }
+    ctx.putImageData(datos, x, y);
+  } catch {
+    /* si el navegador no deja leer la foto, queda sin tratamiento */
+  }
 }
 
 function partirTexto(ctx: CanvasRenderingContext2D, texto: string, ancho: number) {
@@ -713,7 +756,7 @@ function partirTexto(ctx: CanvasRenderingContext2D, texto: string, ancho: number
   return lineas;
 }
 
-/** Escribe el texto achicando la letra hasta que entre en el alto disponible. */
+/** Escribe el texto achicando la letra hasta que entre. Devuelve dónde terminó. */
 function escribir(
   ctx: CanvasRenderingContext2D,
   texto: string,
@@ -721,108 +764,124 @@ function escribir(
   y: number,
   ancho: number,
   alto: number,
-  opciones: { tamano: number; peso?: number; color: string; alinear?: CanvasTextAlign; centrarVertical?: boolean },
+  o: {
+    tamano: number;
+    color: string;
+    familia?: string;
+    peso?: number;
+    italica?: boolean;
+    alinear?: CanvasTextAlign;
+    centrarVertical?: boolean;
+    interlineado?: number;
+  },
 ) {
-  let tamano = opciones.tamano;
+  const inter = o.interlineado ?? 1.16;
+  let tamano = o.tamano;
   let lineas: string[] = [];
-  for (; tamano >= 28; tamano -= 4) {
-    ctx.font = `${opciones.peso ?? 800} ${tamano}px ${LETRA}`;
+  const fuente = (t: number) => `${o.italica ? 'italic ' : ''}${o.peso ?? 400} ${t}px ${o.familia ?? SERIF}`;
+  for (; tamano >= 24; tamano -= 3) {
+    ctx.font = fuente(tamano);
     lineas = partirTexto(ctx, texto, ancho);
-    if (lineas.length * tamano * 1.18 <= alto) break;
+    if (lineas.length * tamano * inter <= alto) break;
   }
-  const altoTexto = lineas.length * tamano * 1.18;
-  let cursor = opciones.centrarVertical ? y + (alto - altoTexto) / 2 : y;
-  ctx.fillStyle = opciones.color;
-  ctx.textAlign = opciones.alinear ?? 'left';
+  const altoTexto = lineas.length * tamano * inter;
+  let cursor = o.centrarVertical ? y + (alto - altoTexto) / 2 : y;
+  ctx.fillStyle = o.color;
+  ctx.textAlign = o.alinear ?? 'left';
   ctx.textBaseline = 'top';
-  const xTexto = opciones.alinear === 'center' ? x + ancho / 2 : opciones.alinear === 'right' ? x + ancho : x;
+  const xTexto = o.alinear === 'center' ? x + ancho / 2 : o.alinear === 'right' ? x + ancho : x;
   for (const l of lineas) {
     ctx.fillText(l, xTexto, cursor);
-    cursor += tamano * 1.18;
+    cursor += tamano * inter;
   }
+  return cursor;
 }
 
-function datoPrenda(p: PrendaPieza) {
-  return [p.marca, p.talla ? `Talla ${p.talla}` : null, `S/${p.precio}`].filter(Boolean).join(' · ');
+/** Mayúsculas con letras separadas (el detalle que da el aire «de revista»). */
+function espaciado(
+  ctx: CanvasRenderingContext2D,
+  texto: string,
+  x: number,
+  y: number,
+  o: { tamano: number; color: string; espacio?: number; alinear?: 'left' | 'center' | 'right'; peso?: number },
+) {
+  const t = texto.toUpperCase();
+  const espacio = o.espacio ?? o.tamano * 0.28;
+  ctx.font = `${o.peso ?? 500} ${o.tamano}px ${SANS}`;
+  ctx.fillStyle = o.color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const letras = [...t];
+  const ancho = letras.reduce((s, l) => s + ctx.measureText(l).width, 0) + espacio * (letras.length - 1);
+  let cx = o.alinear === 'center' ? x - ancho / 2 : o.alinear === 'right' ? x - ancho : x;
+  for (const l of letras) {
+    ctx.fillText(l, cx, y);
+    cx += ctx.measureText(l).width + espacio;
+  }
+  return ancho;
 }
 
-/** Sello rojo inclinado, como de tampón. */
-function sello(ctx: CanvasRenderingContext2D, texto: string, cx: number, cy: number) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(-0.21);
-  ctx.font = `900 150px ${LETRA}`;
-  const ancho = ctx.measureText(texto).width + 90;
-  ctx.fillStyle = 'rgba(176, 28, 28, 0.88)';
-  ctx.beginPath();
-  ctx.roundRect(-ancho / 2, -110, ancho, 220, 28);
-  ctx.fill();
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.beginPath();
-  ctx.roundRect(-ancho / 2 + 18, -92, ancho - 36, 184, 18);
-  ctx.stroke();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(texto, 0, 8);
-  ctx.restore();
+function linea(ctx: CanvasRenderingContext2D, x1: number, y: number, x2: number, color = COLORES.linea) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x1, y, x2 - x1, 2);
 }
 
-/** Historia de reseña: foto del cliente enmarcada y su comentario. */
+function datosPrenda(p: PrendaPieza) {
+  return [p.marca, p.talla ? `Talla ${p.talla}` : null].filter(Boolean).join('  ·  ');
+}
+
+function nuevoLienzo(alto: number) {
+  const lienzo = document.createElement('canvas');
+  lienzo.width = 1080;
+  lienzo.height = alto;
+  const ctx = lienzo.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = COLORES.papel;
+  ctx.fillRect(0, 0, 1080, alto);
+  return { lienzo, ctx };
+}
+
+/** Historia de reseña: foto del cliente con borde blanco y su comentario. */
 async function dibujarResena(d: DatosPublicacion, firma: string) {
   const W = 1080;
-  const H = 1920;
-  const lienzo = document.createElement('canvas');
-  lienzo.width = W;
-  lienzo.height = H;
-  const ctx = lienzo.getContext('2d')!;
-  ctx.fillStyle = COLORES.fondo;
-  ctx.fillRect(0, 0, W, H);
+  const { lienzo, ctx } = nuevoLienzo(1920);
   const img = d.foto ? await cargarImagen([d.foto]) : null;
 
-  escribir(ctx, 'Les llegó y les encantó 🤎', 80, 150, W - 160, 120, {
-    tamano: 72,
+  espaciado(ctx, MARCA, W / 2, 110, { tamano: 22, color: COLORES.gris, alinear: 'center' });
+  escribir(ctx, 'Les llegó y les encantó', 90, 175, W - 180, 110, {
+    tamano: 76,
+    italica: true,
     color: COLORES.tinta,
     alinear: 'center',
   });
-  let y = 320;
+  let y = 330;
   if (img) {
-    const ancho = W - 200;
-    const alto = Math.min(900, Math.round((ancho * img.height) / img.width));
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.18)';
-    ctx.shadowBlur = 40;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(100 - 18, y - 18, ancho + 36, alto + 36);
-    ctx.restore();
-    cubrir(ctx, img, 100, y, ancho, alto);
-    y += alto + 90;
+    const ancho = W - 260;
+    const alto = Math.min(860, Math.round((ancho * img.height) / img.width));
+    ctx.fillStyle = '#FBF9F5';
+    ctx.fillRect(130 - 22, y - 22, ancho + 44, alto + 44);
+    foto(ctx, img, 130, y, ancho, alto);
+    y += alto + 100;
   } else {
-    y = 600;
+    y = 650;
   }
   if (d.cita) {
-    escribir(ctx, `“${d.cita}”`, 100, y, W - 200, Math.max(220, 1640 - y - 160), {
-      tamano: img ? 60 : 84,
-      peso: 700,
+    escribir(ctx, `“${sinEmojis(d.cita)}”`, 120, y, W - 240, Math.max(220, 1600 - y - 140), {
+      tamano: img ? 54 : 78,
+      italica: true,
       color: COLORES.tinta,
       alinear: 'center',
+      interlineado: 1.25,
     });
   }
-  escribir(ctx, `⭐⭐⭐⭐⭐  ${d.ciudad ? `Cliente de ${d.ciudad}` : 'Cliente feliz'}`, 80, 1650, W - 160, 60, {
-    tamano: 40,
-    peso: 600,
-    color: COLORES.acento,
+  linea(ctx, W / 2 - 40, 1640, W / 2 + 40);
+  espaciado(ctx, d.ciudad ? `Cliente de ${d.ciudad}` : 'Cliente AV', W / 2, 1675, {
+    tamano: 24,
+    color: COLORES.gris,
     alinear: 'center',
   });
-  escribir(ctx, 'Envíos a todo el Perú · grupo VIP en la bio', 80, 1740, W - 160, 50, {
-    tamano: 34,
-    peso: 600,
-    color: COLORES.suave,
-    alinear: 'center',
-  });
-  if (firma) escribir(ctx, firma, 80, 1810, W - 160, 50, { tamano: 32, peso: 600, color: COLORES.suave, alinear: 'center' });
-  return lienzo.toDataURL('image/png');
+  espaciado(ctx, 'Envíos a todo el Perú', W / 2, 1760, { tamano: 20, color: COLORES.gris, alinear: 'center' });
+  if (firma) espaciado(ctx, firma, W / 2, 1810, { tamano: 20, color: COLORES.tinta, alinear: 'center' });
+  return lienzo.toDataURL('image/jpeg', 0.92);
 }
 
 async function dibujarDiapositiva(
@@ -832,86 +891,100 @@ async function dibujarDiapositiva(
   usuario: string,
   datos?: DatosPublicacion,
 ): Promise<string> {
-  if (datos?.sello === 'resena') return dibujarResena(datos, usuario ? `@${usuario.replace(/^@/, '')}` : '');
+  const firma = usuario ? `@${usuario.replace(/^@/, '')}` : '';
+  if (datos?.sello === 'resena') return dibujarResena(datos, firma);
+
   const W = 1080;
   const H = tipo === 'historia' ? 1920 : 1350;
-  const lienzo = document.createElement('canvas');
-  lienzo.width = W;
-  lienzo.height = H;
-  const ctx = lienzo.getContext('2d')!;
-  ctx.fillStyle = COLORES.fondo;
-  ctx.fillRect(0, 0, W, H);
+  const { lienzo, ctx } = nuevoLienzo(H);
   const img = prenda ? await cargarImagen([prenda.foto, prenda.foto_mediana]) : null;
-  const firma = usuario ? `@${usuario.replace(/^@/, '')}` : '';
+  const texto = sinEmojis(diap.texto);
 
-  if (tipo === 'historia') {
-    if (img) {
-      cubrir(ctx, img, 0, 0, W, H);
-      const sombra = ctx.createLinearGradient(0, H * 0.45, 0, H);
-      sombra.addColorStop(0, 'rgba(0,0,0,0)');
-      sombra.addColorStop(1, 'rgba(0,0,0,0.78)');
-      ctx.fillStyle = sombra;
-      ctx.fillRect(0, H * 0.45, W, H * 0.55);
+  if (tipo === 'historia' && img) {
+    foto(ctx, img, 0, 0, W, H);
+    // Velo suave abajo para leer el texto, sin oscurecer la prenda.
+    const velo = ctx.createLinearGradient(0, H * 0.5, 0, H);
+    velo.addColorStop(0, 'rgba(22,20,17,0)');
+    velo.addColorStop(1, 'rgba(22,20,17,0.62)');
+    ctx.fillStyle = velo;
+    ctx.fillRect(0, H * 0.5, W, H * 0.5);
+    espaciado(ctx, MARCA, W / 2, 96, { tamano: 22, color: 'rgba(255,255,255,0.92)', alinear: 'center' });
+
+    if (datos?.sello === 'vendida') {
+      ctx.fillStyle = COLORES.crema;
+      ctx.fillRect(0, 800, W, 150);
+      espaciado(ctx, 'Vendida', W / 2, 848, { tamano: 52, color: COLORES.tinta, alinear: 'center', espacio: 26, peso: 400 });
     }
-    if (datos?.sello === 'vendida') sello(ctx, 'VENDIDA', W / 2, img ? 760 : 380);
-    const color = img ? '#FFFFFF' : COLORES.tinta;
-    escribir(ctx, diap.texto, 80, img ? 1250 : 500, W - 160, img ? 330 : 700, {
-      tamano: 96,
-      color,
-      centrarVertical: !img,
-      alinear: img ? 'left' : 'center',
-    });
-    if (prenda) escribir(ctx, datoPrenda(prenda), 80, 1600, W - 160, 70, { tamano: 46, peso: 600, color });
-    escribir(
-      ctx,
-      datos?.sello === 'vendida' ? 'Lo nuevo sale primero en el grupo VIP 👉 link en la bio' : 'Únete al grupo VIP 👉 link en la bio',
-      80,
-      1720,
-      W - 160,
-      60,
-      { tamano: 38, peso: 600, color },
-    );
-    if (firma) escribir(ctx, firma, 80, 1810, W - 160, 50, { tamano: 32, peso: 600, color, alinear: 'left' });
-  } else if (tipo === 'meme') {
-    // Estilo «tuit»: texto arriba sobre fondo claro y la foto abajo.
-    const altoTexto = img ? 380 : H - 300;
-    escribir(ctx, diap.texto, 80, 90, W - 160, altoTexto, {
-      tamano: img ? 64 : 92,
-      peso: 700,
-      color: COLORES.tinta,
-      centrarVertical: !img,
-      alinear: img ? 'left' : 'center',
-    });
-    if (img) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(80, 500, W - 160, H - 620, 36);
-      ctx.clip();
-      cubrir(ctx, img, 80, 500, W - 160, H - 620);
-      ctx.restore();
-    }
-    escribir(ctx, firma, 80, H - 90, W - 160, 50, { tamano: 34, peso: 600, color: COLORES.suave });
-  } else if (img) {
-    // Carrusel con prenda: foto arriba, franja con el texto y los datos abajo.
-    cubrir(ctx, img, 0, 0, W, 1030);
-    ctx.fillStyle = COLORES.fondo;
-    ctx.fillRect(0, 1030, W, H - 1030);
-    escribir(ctx, diap.texto, 70, 1065, W - 140, 150, { tamano: 60, color: COLORES.tinta });
+    escribir(ctx, texto, 90, 1360, W - 180, 230, { tamano: 80, italica: true, color: '#FFFFFF' });
     if (prenda) {
-      escribir(ctx, datoPrenda(prenda), 70, 1235, W - 340, 60, { tamano: 40, peso: 600, color: COLORES.acento });
+      espaciado(ctx, datosPrenda(prenda), 90, 1620, { tamano: 24, color: 'rgba(255,255,255,0.9)' });
+      escribir(ctx, `S/ ${prenda.precio}`, 90, 1612, W - 180, 60, { tamano: 40, color: '#FFFFFF', alinear: 'right' });
     }
-    escribir(ctx, firma, 70, 1295, W - 140, 40, { tamano: 28, peso: 600, color: COLORES.suave, alinear: 'right' });
+    linea(ctx, 90, 1700, W - 90, 'rgba(255,255,255,0.45)');
+    espaciado(
+      ctx,
+      datos?.sello === 'vendida' ? 'Lo nuevo sale primero en el grupo VIP' : 'Grupo VIP · link en la bio',
+      90,
+      1735,
+      { tamano: 20, color: 'rgba(255,255,255,0.9)' },
+    );
+    if (firma) espaciado(ctx, firma, W - 90, 1735, { tamano: 20, color: 'rgba(255,255,255,0.9)', alinear: 'right' });
+  } else if (tipo === 'meme') {
+    espaciado(ctx, MARCA, 80, 80, { tamano: 20, color: COLORES.gris });
+    if (img) {
+      escribir(ctx, texto, 80, 140, W - 160, 330, { tamano: 58, color: COLORES.tinta, interlineado: 1.22 });
+      foto(ctx, img, 80, 500, W - 160, H - 640);
+    } else {
+      escribir(ctx, texto, 110, 160, W - 220, H - 360, {
+        tamano: 84,
+        italica: true,
+        color: COLORES.tinta,
+        alinear: 'center',
+        centrarVertical: true,
+        interlineado: 1.22,
+      });
+    }
+    linea(ctx, 80, H - 100, W - 80);
+    if (firma) espaciado(ctx, firma, W - 80, H - 72, { tamano: 20, color: COLORES.gris, alinear: 'right' });
+  } else if (img) {
+    // Carrusel (o historia) con prenda: foto enmarcada en papel y pie de revista.
+    const altoFoto = tipo === 'historia' ? 1420 : 960;
+    foto(ctx, img, 60, 60, W - 120, altoFoto);
+    const y = 60 + altoFoto + 42;
+    escribir(ctx, texto, 60, y, W - 120, tipo === 'historia' ? 220 : 128, {
+      tamano: tipo === 'historia' ? 72 : 56,
+      color: COLORES.tinta,
+      interlineado: 1.12,
+    });
+    const yDatos = H - 118;
+    linea(ctx, 60, yDatos - 22, W - 60);
+    if (prenda) {
+      espaciado(ctx, datosPrenda(prenda), 60, yDatos + 6, { tamano: 22, color: COLORES.gris });
+      escribir(ctx, `S/ ${prenda.precio}`, 60, yDatos - 4, W - 120, 50, {
+        tamano: 40,
+        italica: true,
+        color: COLORES.tinta,
+        alinear: 'right',
+      });
+    }
+    espaciado(ctx, MARCA, 60, H - 50, { tamano: 16, color: COLORES.gris });
+    if (firma) espaciado(ctx, firma, W - 60, H - 50, { tamano: 16, color: COLORES.gris, alinear: 'right' });
   } else {
-    // Carrusel solo texto (portada o cierre).
-    escribir(ctx, diap.texto, 100, 150, W - 200, H - 400, {
-      tamano: 110,
+    // Solo texto (portada, cierre o historia sin foto).
+    espaciado(ctx, MARCA, W / 2, 110, { tamano: 22, color: COLORES.gris, alinear: 'center' });
+    linea(ctx, W / 2 - 40, 170, W / 2 + 40);
+    escribir(ctx, texto, 120, 240, W - 240, H - 520, {
+      tamano: tipo === 'historia' ? 104 : 92,
+      italica: true,
       color: COLORES.tinta,
       alinear: 'center',
       centrarVertical: true,
+      interlineado: 1.18,
     });
-    escribir(ctx, firma, 100, H - 150, W - 200, 60, { tamano: 40, peso: 600, color: COLORES.acento, alinear: 'center' });
+    linea(ctx, W / 2 - 40, H - 190, W / 2 + 40);
+    if (firma) espaciado(ctx, firma, W / 2, H - 150, { tamano: 22, color: COLORES.tinta, alinear: 'center' });
   }
-  return lienzo.toDataURL('image/png');
+  return lienzo.toDataURL('image/jpeg', 0.92);
 }
 
 function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) {
@@ -935,7 +1008,7 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
     const archivos = await Promise.all(
       imagenes.map(async (url, n) => {
         const blob = await (await fetch(url)).blob();
-        return new File([blob], `${nombre}-${n + 1}.png`, { type: 'image/png' });
+        return new File([blob], `${nombre}-${n + 1}.jpg`, { type: 'image/jpeg' });
       }),
     );
     // En el celular: hoja de compartir → «Guardar imágenes». En la compu: descarga.
