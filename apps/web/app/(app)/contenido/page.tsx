@@ -37,7 +37,7 @@ export default async function ContenidoPage() {
       .eq('store_id', membresia.storeId)
       .order('created_at', { ascending: false })
       .limit(30),
-    supabase.from('stores').select('name').eq('id', membresia.storeId).maybeSingle(),
+    supabase.from('ajustes_contenido').select('usuario_instagram').eq('store_id', membresia.storeId).maybeSingle(),
   ]);
 
   return (
@@ -56,7 +56,7 @@ export default async function ContenidoPage() {
         piezas={(piezas ?? []) as unknown as PiezaVista[]}
         tandas={(tandas ?? []) as unknown as TandaVista[]}
         tendencias={(tendencias ?? []) as unknown as TendenciaVista[]}
-        marca={(tienda?.name as string | undefined) ?? 'AV Club'}
+        firma={(tienda?.usuario_instagram as string | null | undefined) ?? ''}
       />
     </main>
   );

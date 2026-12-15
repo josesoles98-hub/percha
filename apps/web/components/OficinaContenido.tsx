@@ -84,12 +84,12 @@ export function OficinaContenido({
   piezas,
   tandas,
   tendencias,
-  marca,
+  firma,
 }: {
   piezas: PiezaVista[];
   tandas: TandaVista[];
   tendencias: TendenciaVista[];
-  marca: string;
+  firma: string;
 }) {
   const router = useRouter();
   const { mostrar } = useToast();
@@ -204,7 +204,7 @@ export function OficinaContenido({
           <Pieza
             key={p.id}
             pieza={p}
-            marca={marca}
+            firma={firma}
             tendencia={p.tendencia_id ? tendenciaPorId.get(p.tendencia_id) : undefined}
             ocupado={ocupado}
             cambiarEstado={cambiarEstado}
@@ -244,13 +244,13 @@ export function OficinaContenido({
 
 function Pieza({
   pieza: p,
-  marca,
+  firma,
   tendencia,
   ocupado,
   cambiarEstado,
 }: {
   pieza: PiezaVista;
-  marca: string;
+  firma: string;
   tendencia?: TendenciaVista;
   ocupado: string | null;
   cambiarEstado: (p: PiezaVista, e: PiezaVista['estado']) => void;
@@ -272,7 +272,7 @@ function Pieza({
       {p.tipo === 'video' ? (
         <Video datos={p.datos as DatosVideo} prendas={p.prendas} />
       ) : (
-        <Publicacion pieza={p} marca={marca} />
+        <Publicacion pieza={p} firma={firma} />
       )}
 
       <div className="mt-4 grid grid-cols-2 gap-2">
@@ -455,7 +455,7 @@ function escribir(
   ctx.fillStyle = opciones.color;
   ctx.textAlign = opciones.alinear ?? 'left';
   ctx.textBaseline = 'top';
-  const xTexto = opciones.alinear === 'center' ? x + ancho / 2 : x;
+  const xTexto = opciones.alinear === 'center' ? x + ancho / 2 : opciones.alinear === 'right' ? x + ancho : x;
   for (const l of lineas) {
     ctx.fillText(l, xTexto, cursor);
     cursor += tamano * 1.18;
@@ -470,7 +470,7 @@ async function dibujarDiapositiva(
   tipo: PiezaVista['tipo'],
   diap: { texto: string; prenda: string },
   prenda: PrendaPieza | undefined,
-  marca: string,
+  usuario: string,
 ): Promise<string> {
   const W = 1080;
   const H = tipo === 'historia' ? 1920 : 1350;
@@ -481,7 +481,7 @@ async function dibujarDiapositiva(
   ctx.fillStyle = COLORES.fondo;
   ctx.fillRect(0, 0, W, H);
   const img = prenda ? await cargarImagen([prenda.foto, prenda.foto_mediana]) : null;
-  const firma = `@${marca.toLowerCase().replace(/\s+/g, '')}`;
+  const firma = usuario ? `@${usuario.replace(/^@/, '')}` : '';
 
   if (tipo === 'historia') {
     if (img) {
@@ -529,7 +529,7 @@ async function dibujarDiapositiva(
     if (prenda) {
       escribir(ctx, datoPrenda(prenda), 70, 1235, W - 340, 60, { tamano: 40, peso: 600, color: COLORES.acento });
     }
-    escribir(ctx, firma, 70, 1240, W - 140, 50, { tamano: 30, peso: 600, color: COLORES.suave, alinear: 'right' });
+    escribir(ctx, firma, 70, 1295, W - 140, 40, { tamano: 28, peso: 600, color: COLORES.suave, alinear: 'right' });
   } else {
     // Carrusel solo texto (portada o cierre).
     escribir(ctx, diap.texto, 100, 150, W - 200, H - 400, {
@@ -543,7 +543,7 @@ async function dibujarDiapositiva(
   return lienzo.toDataURL('image/png');
 }
 
-function Publicacion({ pieza: p, marca }: { pieza: PiezaVista; marca: string }) {
+function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) {
   const d = p.datos as DatosPublicacion;
   const { mostrar } = useToast();
   const [imagenes, setImagenes] = useState<string[]>([]);
@@ -552,12 +552,12 @@ function Publicacion({ pieza: p, marca }: { pieza: PiezaVista; marca: string }) 
   useEffect(() => {
     let vivo = true;
     void Promise.all(
-      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), marca)),
+      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma)),
     ).then((urls) => vivo && setImagenes(urls));
     return () => {
       vivo = false;
     };
-  }, [d.diapositivas, p.tipo, porCodigo, marca]);
+  }, [d.diapositivas, p.tipo, porCodigo, firma]);
 
   async function guardar() {
     const nombre = p.titulo.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);

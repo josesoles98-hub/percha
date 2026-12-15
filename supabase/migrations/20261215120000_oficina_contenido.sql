@@ -15,6 +15,8 @@ create table if not exists public.ajustes_contenido (
   activo        boolean not null default true,
   -- Usuarios de Instagram sin @.
   referentes    text[] not null default '{}',
+  -- Usuario de Instagram de la tienda (firma de las imágenes), sin @.
+  usuario_instagram text,
   -- Cómo habla y qué es la marca (la «esencia» que se copia en todo).
   esencia       text not null default '',
   -- Cuántos guiones de video y cuántas publicaciones por tanda.
@@ -116,9 +118,10 @@ create policy piezas_contenido_update on public.piezas_contenido
   with check (public.is_store_owner(store_id));
 
 -- ── AV Club ─────────────────────────────────────────────────────────────
-insert into public.ajustes_contenido (store_id, referentes, esencia)
+insert into public.ajustes_contenido (store_id, usuario_instagram, referentes, esencia)
 values (
   'dc922a00-e298-4314-8c37-70233f6f1893',
+  'americanvintage.club',
   array['vindays.pe', 'americansale', 'pragmatic.tm', 'elgarajevip', 'moscu.arg'],
   'AV Club (American Vintage): ropa americana de segunda, seleccionada a mano, en Perú. '
   'Se vende por un grupo VIP de WhatsApp: separas con S/10 y enviamos a todo el Perú por Shalom. '
