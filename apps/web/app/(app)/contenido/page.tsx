@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 
 import {
   OficinaContenido,
+  type CuentaDescubierta,
   type GanchoVista,
   type PiezaVista,
   type TandaVista,
@@ -23,7 +24,8 @@ export default async function ContenidoPage() {
   if (!membresia) redirect('/bienvenida');
   if (membresia.role !== 'owner') redirect('/mas');
 
-  const [{ data: piezas }, { data: tandas }, { data: tendencias }, { data: tienda }, { data: ganchos }] = await Promise.all([
+  const [{ data: piezas }, { data: tandas }, { data: tendencias }, { data: tienda }, { data: ganchos }, { data: cuentas }] =
+    await Promise.all([
     supabase
       .from('piezas_contenido')
       .select('id, tanda_id, tipo, titulo, tendencia_id, datos, prendas, estado, created_at')
@@ -39,17 +41,28 @@ export default async function ContenidoPage() {
       .limit(5),
     supabase
       .from('tendencias_contenido')
-      .select('id, cuenta, url, formato, puntaje, vistas, likes, comentarios, analisis, publicado_at')
+      .select('id, cuenta, url, formato, puntaje, vistas, likes, comentarios, analisis, publicado_at, origen')
       .eq('store_id', membresia.storeId)
       .order('created_at', { ascending: false })
       .limit(30),
-    supabase.from('ajustes_contenido').select('usuario_instagram').eq('store_id', membresia.storeId).maybeSingle(),
+    supabase
+      .from('ajustes_contenido')
+      .select('usuario_instagram, referentes')
+      .eq('store_id', membresia.storeId)
+      .maybeSingle(),
     supabase
       .from('ganchos_contenido')
       .select('id, texto, formato, fuente_url')
       .eq('store_id', membresia.storeId)
       .order('created_at', { ascending: false })
       .limit(80),
+    supabase
+      .from('cuentas_descubiertas')
+      .select('id, store_id, usuario, motivo, puntaje, publicaciones, ejemplo_url')
+      .eq('store_id', membresia.storeId)
+      .eq('estado', 'sugerida')
+      .order('puntaje', { ascending: false })
+      .limit(10),
   ]);
 
   return (
@@ -70,6 +83,8 @@ export default async function ContenidoPage() {
         tandas={(tandas ?? []) as unknown as TandaVista[]}
         tendencias={(tendencias ?? []) as unknown as TendenciaVista[]}
         ganchos={(ganchos ?? []) as GanchoVista[]}
+        cuentas={(cuentas ?? []) as CuentaDescubierta[]}
+        referentes={(tienda?.referentes as string[] | null | undefined) ?? []}
         firma={(tienda?.usuario_instagram as string | null | undefined) ?? ''}
       />
     </main>

@@ -78,6 +78,16 @@ export interface GanchoVista {
   fuente_url: string | null;
 }
 
+export interface CuentaDescubierta {
+  id: string;
+  store_id: string;
+  usuario: string;
+  motivo: string | null;
+  puntaje: number | null;
+  publicaciones: number | null;
+  ejemplo_url: string | null;
+}
+
 export interface TendenciaVista {
   id: string;
   cuenta: string;
@@ -89,6 +99,7 @@ export interface TendenciaVista {
   comentarios: number | null;
   analisis: { por_que: string; gancho: string; formato: string } | null;
   publicado_at: string | null;
+  origen?: string | null;
 }
 
 const ICONO: Record<PiezaVista['tipo'], string> = {
@@ -108,12 +119,16 @@ export function OficinaContenido({
   tandas,
   tendencias,
   ganchos,
+  cuentas,
+  referentes,
   firma,
 }: {
   piezas: PiezaVista[];
   tandas: TandaVista[];
   tendencias: TendenciaVista[];
   ganchos: GanchoVista[];
+  cuentas: CuentaDescubierta[];
+  referentes: string[];
   firma: string;
 }) {
   const router = useRouter();
@@ -139,6 +154,42 @@ export function OficinaContenido({
       mostrar(`Listo: ${res.piezas} piezas nuevas`);
       setPestana('borrador');
     }
+    router.refresh();
+  }
+
+  async function explorar() {
+    setOcupado('explorar');
+    mostrar('Buscando cuentas nuevas por hashtags… tarda 1 o 2 minutos');
+    const supabase = createClient();
+    const { data, error } = await supabase.functions.invoke('oficina-contenido', { body: { tipo: 'explorar' } });
+    setOcupado(null);
+    const res = (data ?? {}) as { ok?: boolean; error?: string; cuentas?: number; virales?: number };
+    if (error || !res.ok) mostrar(res.error ?? 'No se pudo buscar. Intenta de nuevo.');
+    else {
+      vibrar();
+      mostrar(`Listo: ${res.cuentas ?? 0} cuentas sugeridas y ${res.virales ?? 0} virales nuevos`);
+    }
+    router.refresh();
+  }
+
+  async function decidirCuenta(c: CuentaDescubierta, agregar: boolean) {
+    setOcupado(c.id);
+    const supabase = createClient();
+    if (agregar) {
+      const nuevos = [...new Set([...referentes, c.usuario])];
+      const { error } = await supabase.from('ajustes_contenido').update({ referentes: nuevos }).eq('store_id', c.store_id);
+      if (error) {
+        setOcupado(null);
+        return mostrar('No se pudo agregar');
+      }
+    }
+    await supabase
+      .from('cuentas_descubiertas')
+      .update({ estado: agregar ? 'agregada' : 'descartada', updated_at: new Date().toISOString() })
+      .eq('id', c.id);
+    setOcupado(null);
+    vibrar();
+    mostrar(agregar ? `@${c.usuario} agregada a tus referentes` : 'Listo, no la vuelvo a sugerir');
     router.refresh();
   }
 
@@ -314,6 +365,64 @@ export function OficinaContenido({
         </details>
       ) : null}
 
+      <section className="mt-8 rounded-[--radius-card] border border-line bg-surface p-4">
+        <h2 className="font-medium">🔭 Cuentas que quizá no conoces</h2>
+        <p className="mt-1 text-caption text-muted">
+          Cada lunes tu explorador busca en #{'ropaamericana'}, #{'vintageperu'} y otros hashtags del nicho. Sus virales
+          entran solos a la tanda; si una cuenta te gusta, agrégala a tus referentes para seguirla siempre.
+        </p>
+        {cuentas.length > 0 && (
+          <ul className="mt-3 space-y-3">
+            {cuentas.map((c) => (
+              <li key={c.id} className="rounded-md bg-bg p-3 text-label">
+                <a
+                  href={`https://instagram.com/${c.usuario}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline"
+                >
+                  @{c.usuario}
+                </a>
+                {c.puntaje ? <span className="text-caption text-muted"> · su mejor post rindió {c.puntaje}×</span> : null}
+                {c.motivo && <p className="mt-0.5">{c.motivo}</p>}
+                {c.ejemplo_url && (
+                  <a href={c.ejemplo_url} target="_blank" rel="noopener noreferrer" className="text-caption text-muted underline">
+                    Ver su publicación más fuerte
+                  </a>
+                )}
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={ocupado !== null}
+                    onClick={() => void decidirCuenta(c, true)}
+                    className="tap rounded-[--radius-control] bg-ink px-3 py-1.5 text-label font-semibold text-bg disabled:opacity-50"
+                  >
+                    ➕ Agregar a referentes
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ocupado !== null}
+                    onClick={() => void decidirCuenta(c, false)}
+                    className="tap rounded-[--radius-control] border border-line px-3 py-1.5 text-label disabled:opacity-50"
+                  >
+                    ✋ No me interesa
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          onClick={() => void explorar()}
+          disabled={ocupado !== null}
+          className="tap mt-3 w-full rounded-[--radius-control] border border-line px-3 py-2 text-label font-medium disabled:opacity-50"
+        >
+          {ocupado === 'explorar' ? 'Buscando…' : '🔭 Buscar cuentas nuevas ahora'}
+        </button>
+        <p className="mt-2 text-caption text-muted">Tus referentes: {referentes.map((r) => `@${r}`).join(', ')}</p>
+      </section>
+
       <details className="mt-4 rounded-[--radius-card] border border-line bg-surface p-4">
         <summary className="tap cursor-pointer font-medium">🎙️ Banco de ganchos ({ganchos.length})</summary>
         {!ganchos.length ? (
@@ -356,6 +465,7 @@ export function OficinaContenido({
                 <a href={t.url} target="_blank" rel="noopener noreferrer" className="font-medium underline">
                   @{t.cuenta} · {t.formato ?? 'publicación'}
                 </a>
+                {t.origen === 'explorador' && <span className="text-caption"> 🔭 nueva</span>}
                 <span className="text-muted">
                   {' '}
                   · rindió {t.puntaje ?? '—'}× lo normal
