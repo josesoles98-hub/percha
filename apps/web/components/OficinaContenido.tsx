@@ -34,15 +34,25 @@ interface DatosPublicacion {
   diapositivas: { texto: string; prenda: string }[];
   caption_instagram: string;
   hashtags: string[];
+  /** Historias automáticas: «vendida» (prenda que se vendió) o «resena» (cliente contento). */
+  sello?: 'vendida' | 'resena';
+  cita?: string;
+  ciudad?: string;
+  foto?: string | null;
+  aviso?: string;
+}
+
+interface DatosIdeas {
+  ideas: { gancho: string; idea: string; formato: string; prendas: string[] }[];
 }
 
 export interface PiezaVista {
   id: string;
   tanda_id: string | null;
-  tipo: 'video' | 'carrusel' | 'meme' | 'historia';
+  tipo: 'video' | 'carrusel' | 'meme' | 'historia' | 'ideas';
   titulo: string;
   tendencia_id: string | null;
-  datos: DatosVideo | DatosPublicacion;
+  datos: DatosVideo | DatosPublicacion | DatosIdeas;
   prendas: PrendaPieza[];
   estado: 'borrador' | 'aprobada' | 'descartada' | 'publicada';
   created_at: string;
@@ -54,6 +64,18 @@ export interface TandaVista {
   notas: string[] | null;
   error: string | null;
   created_at: string;
+  datos: {
+    analisis_propio: string | null;
+    seguidores: number | null;
+    propias: { url: string; formato: string; texto: string; vistas: number | null; likes: number | null; puntaje: number }[];
+  } | null;
+}
+
+export interface GanchoVista {
+  id: string;
+  texto: string;
+  formato: string | null;
+  fuente_url: string | null;
 }
 
 export interface TendenciaVista {
@@ -74,6 +96,7 @@ const ICONO: Record<PiezaVista['tipo'], string> = {
   carrusel: '🖼️ Carrusel',
   meme: '😂 Meme',
   historia: '📱 Historia',
+  ideas: '💡 Ideas rápidas',
 };
 
 type Pestana = 'borrador' | 'aprobada' | 'publicada';
@@ -84,11 +107,13 @@ export function OficinaContenido({
   piezas,
   tandas,
   tendencias,
+  ganchos,
   firma,
 }: {
   piezas: PiezaVista[];
   tandas: TandaVista[];
   tendencias: TendenciaVista[];
+  ganchos: GanchoVista[];
   firma: string;
 }) {
   const router = useRouter();
@@ -114,6 +139,35 @@ export function OficinaContenido({
       mostrar(`Listo: ${res.piezas} piezas nuevas`);
       setPestana('borrador');
     }
+    router.refresh();
+  }
+
+  async function pedir(tipo: 'ideas' | 'vendidas_y_resenas') {
+    setOcupado(tipo);
+    mostrar(tipo === 'ideas' ? 'Pensando 10 ideas…' : 'Buscando vendidas y reseñas de clientes…');
+    const supabase = createClient();
+    const { data, error } = await supabase.functions.invoke('oficina-contenido', { body: { tipo } });
+    setOcupado(null);
+    const res = (data ?? {}) as { ok?: boolean; error?: string; vendidas?: number; resenas?: number; nota?: string };
+    if (error || !res.ok) mostrar(res.error ?? 'No se pudo. Intenta de nuevo.');
+    else {
+      vibrar();
+      if (tipo === 'ideas') mostrar('Listo: 10 ideas nuevas arriba');
+      else
+        mostrar(
+          res.vendidas || res.resenas
+            ? `Listo: ${res.vendidas ?? 0} vendidas y ${res.resenas ?? 0} reseñas`
+            : (res.nota ?? 'No hay nada nuevo por ahora'),
+        );
+      setPestana('borrador');
+    }
+    router.refresh();
+  }
+
+  async function borrarGancho(id: string) {
+    const supabase = createClient();
+    const { error } = await supabase.from('ganchos_contenido').delete().eq('id', id);
+    if (error) return mostrar('No se pudo borrar');
     router.refresh();
   }
 
@@ -143,6 +197,24 @@ export function OficinaContenido({
       >
         {ocupado === 'ahora' ? 'Trabajando…' : '✨ Crear contenido ahora'}
       </button>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => void pedir('ideas')}
+          disabled={ocupado !== null}
+          className="tap rounded-[--radius-control] border border-line bg-surface px-3 py-2 text-label font-medium disabled:opacity-50"
+        >
+          {ocupado === 'ideas' ? 'Pensando…' : '💡 Dame 10 ideas'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void pedir('vendidas_y_resenas')}
+          disabled={ocupado !== null}
+          className="tap rounded-[--radius-control] border border-line bg-surface px-3 py-2 text-label font-medium disabled:opacity-50"
+        >
+          {ocupado === 'vendidas_y_resenas' ? 'Buscando…' : '🔄 Vendidas y reseñas'}
+        </button>
+      </div>
 
       {ultima && (
         <section className="mt-4 rounded-[--radius-card] border border-line bg-surface p-4">
@@ -161,6 +233,11 @@ export function OficinaContenido({
             <p className="mt-1 text-label">⚠️ {ultima.error}</p>
           ) : (
             <p className="mt-1 whitespace-pre-line text-label">{ultima.resumen}</p>
+          )}
+          {ultima.datos?.analisis_propio && (
+            <p className="mt-2 text-label">
+              📊 <b>Tu analista:</b> {ultima.datos.analisis_propio}
+            </p>
           )}
           {(ultima.notas ?? []).map((n) => (
             <p key={n} className="mt-2 text-caption text-muted">
@@ -212,8 +289,66 @@ export function OficinaContenido({
         ))}
       </div>
 
-      {tendencias.length > 0 && (
+      {ultima?.datos?.propias?.length ? (
         <details className="mt-8 rounded-[--radius-card] border border-line bg-surface p-4">
+          <summary className="tap cursor-pointer font-medium">
+            📊 Tus publicaciones, de la mejor a la peor
+            {ultima.datos.seguidores ? ` · ${ultima.datos.seguidores.toLocaleString('es-PE')} seguidores` : ''}
+          </summary>
+          <ul className="mt-3 space-y-2">
+            {ultima.datos.propias.map((x) => (
+              <li key={x.url} className="text-label">
+                <a href={x.url} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+                  {x.formato}
+                </a>
+                <span className="text-muted">
+                  {' '}
+                  · {x.puntaje}× lo normal
+                  {x.vistas ? ` · ${x.vistas.toLocaleString('es-PE')} vistas` : ''}
+                  {x.likes ? ` · ${x.likes} likes` : ''}
+                </span>
+                <p className="truncate text-caption text-muted">{x.texto}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      <details className="mt-4 rounded-[--radius-card] border border-line bg-surface p-4">
+        <summary className="tap cursor-pointer font-medium">🎙️ Banco de ganchos ({ganchos.length})</summary>
+        {!ganchos.length ? (
+          <p className="mt-2 text-caption text-muted">
+            Se llena solo cuando el cazador encuentra virales en tus referentes.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {ganchos.map((g) => (
+              <li key={g.id} className="flex items-start gap-2 text-label">
+                <span className="flex-1">
+                  «{g.texto}»
+                  {g.fuente_url && (
+                    <a href={g.fuente_url} target="_blank" rel="noopener noreferrer" className="ml-1 text-caption text-muted underline">
+                      ver
+                    </a>
+                  )}
+                </span>
+                <Copiar texto={g.texto} etiqueta="Copiar" />
+                <button
+                  type="button"
+                  onClick={() => void borrarGancho(g.id)}
+                  aria-label="Borrar gancho"
+                  className="tap px-1 text-muted"
+                >
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+
+      {tendencias.length > 0 && (
+        <details className="mt-4 rounded-[--radius-card] border border-line bg-surface p-4">
           <summary className="tap cursor-pointer font-medium">🕵️ Lo viral en tus referentes ({tendencias.length})</summary>
           <ul className="mt-3 space-y-3">
             {tendencias.map((t) => (
@@ -271,12 +406,24 @@ function Pieza({
 
       {p.tipo === 'video' ? (
         <Video datos={p.datos as DatosVideo} prendas={p.prendas} />
+      ) : p.tipo === 'ideas' ? (
+        <Ideas datos={p.datos as DatosIdeas} prendas={p.prendas} />
       ) : (
         <Publicacion pieza={p} firma={firma} />
       )}
 
       <div className="mt-4 grid grid-cols-2 gap-2">
-        {p.estado === 'borrador' && (
+        {p.tipo === 'ideas' && p.estado === 'borrador' && (
+          <button
+            type="button"
+            disabled={ocupado !== null}
+            onClick={() => cambiarEstado(p, 'descartada')}
+            className="tap col-span-2 rounded-[--radius-control] border border-line px-3 py-2 text-label disabled:opacity-50"
+          >
+            👌 Ya las vi, quitar
+          </button>
+        )}
+        {p.tipo !== 'ideas' && p.estado === 'borrador' && (
           <>
             <button
               type="button"
@@ -389,6 +536,29 @@ function Video({ datos: d, prendas }: { datos: DatosVideo; prendas: PrendaPieza[
   );
 }
 
+function Ideas({ datos: d, prendas }: { datos: DatosIdeas; prendas: PrendaPieza[] }) {
+  const porCodigo = new Map(prendas.map((x) => [x.code, x]));
+  const icono: Record<string, string> = { video: '🎥', carrusel: '🖼️', meme: '😂', historia: '📱' };
+  return (
+    <ol className="mt-3 space-y-3 text-label">
+      {d.ideas.map((i, n) => (
+        <li key={n} className="rounded-md bg-bg p-2">
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-semibold">
+              {n + 1}. {icono[i.formato] ?? '✨'} «{i.gancho}»
+            </p>
+            <Copiar texto={i.gancho} etiqueta="Copiar" />
+          </div>
+          <p className="mt-0.5">{i.idea}</p>
+          {i.prendas.length > 0 && (
+            <Miniaturas prendas={i.prendas.map((c) => porCodigo.get(c)).filter((x): x is PrendaPieza => Boolean(x))} />
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 // ── Publicaciones: se arman en el celular con las fotos reales ──────────
 
 const COLORES = { fondo: '#F4EFE6', tinta: '#151515', acento: '#8C2F1F', suave: '#6B645B' };
@@ -466,12 +636,93 @@ function datoPrenda(p: PrendaPieza) {
   return [p.marca, p.talla ? `Talla ${p.talla}` : null, `S/${p.precio}`].filter(Boolean).join(' · ');
 }
 
+/** Sello rojo inclinado, como de tampón. */
+function sello(ctx: CanvasRenderingContext2D, texto: string, cx: number, cy: number) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.21);
+  ctx.font = `900 150px ${LETRA}`;
+  const ancho = ctx.measureText(texto).width + 90;
+  ctx.fillStyle = 'rgba(176, 28, 28, 0.88)';
+  ctx.beginPath();
+  ctx.roundRect(-ancho / 2, -110, ancho, 220, 28);
+  ctx.fill();
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.roundRect(-ancho / 2 + 18, -92, ancho - 36, 184, 18);
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(texto, 0, 8);
+  ctx.restore();
+}
+
+/** Historia de reseña: foto del cliente enmarcada y su comentario. */
+async function dibujarResena(d: DatosPublicacion, firma: string) {
+  const W = 1080;
+  const H = 1920;
+  const lienzo = document.createElement('canvas');
+  lienzo.width = W;
+  lienzo.height = H;
+  const ctx = lienzo.getContext('2d')!;
+  ctx.fillStyle = COLORES.fondo;
+  ctx.fillRect(0, 0, W, H);
+  const img = d.foto ? await cargarImagen([d.foto]) : null;
+
+  escribir(ctx, 'Les llegó y les encantó 🤎', 80, 150, W - 160, 120, {
+    tamano: 72,
+    color: COLORES.tinta,
+    alinear: 'center',
+  });
+  let y = 320;
+  if (img) {
+    const ancho = W - 200;
+    const alto = Math.min(900, Math.round((ancho * img.height) / img.width));
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.18)';
+    ctx.shadowBlur = 40;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(100 - 18, y - 18, ancho + 36, alto + 36);
+    ctx.restore();
+    cubrir(ctx, img, 100, y, ancho, alto);
+    y += alto + 90;
+  } else {
+    y = 600;
+  }
+  if (d.cita) {
+    escribir(ctx, `“${d.cita}”`, 100, y, W - 200, Math.max(220, 1640 - y - 160), {
+      tamano: img ? 60 : 84,
+      peso: 700,
+      color: COLORES.tinta,
+      alinear: 'center',
+    });
+  }
+  escribir(ctx, `⭐⭐⭐⭐⭐  ${d.ciudad ? `Cliente de ${d.ciudad}` : 'Cliente feliz'}`, 80, 1650, W - 160, 60, {
+    tamano: 40,
+    peso: 600,
+    color: COLORES.acento,
+    alinear: 'center',
+  });
+  escribir(ctx, 'Envíos a todo el Perú · grupo VIP en la bio', 80, 1740, W - 160, 50, {
+    tamano: 34,
+    peso: 600,
+    color: COLORES.suave,
+    alinear: 'center',
+  });
+  if (firma) escribir(ctx, firma, 80, 1810, W - 160, 50, { tamano: 32, peso: 600, color: COLORES.suave, alinear: 'center' });
+  return lienzo.toDataURL('image/png');
+}
+
 async function dibujarDiapositiva(
   tipo: PiezaVista['tipo'],
   diap: { texto: string; prenda: string },
   prenda: PrendaPieza | undefined,
   usuario: string,
+  datos?: DatosPublicacion,
 ): Promise<string> {
+  if (datos?.sello === 'resena') return dibujarResena(datos, usuario ? `@${usuario.replace(/^@/, '')}` : '');
   const W = 1080;
   const H = tipo === 'historia' ? 1920 : 1350;
   const lienzo = document.createElement('canvas');
@@ -492,6 +743,7 @@ async function dibujarDiapositiva(
       ctx.fillStyle = sombra;
       ctx.fillRect(0, H * 0.45, W, H * 0.55);
     }
+    if (datos?.sello === 'vendida') sello(ctx, 'VENDIDA', W / 2, img ? 760 : 380);
     const color = img ? '#FFFFFF' : COLORES.tinta;
     escribir(ctx, diap.texto, 80, img ? 1250 : 500, W - 160, img ? 330 : 700, {
       tamano: 96,
@@ -500,7 +752,16 @@ async function dibujarDiapositiva(
       alinear: img ? 'left' : 'center',
     });
     if (prenda) escribir(ctx, datoPrenda(prenda), 80, 1600, W - 160, 70, { tamano: 46, peso: 600, color });
-    escribir(ctx, 'Únete al grupo VIP 👉 link en la bio', 80, 1720, W - 160, 60, { tamano: 38, peso: 600, color });
+    escribir(
+      ctx,
+      datos?.sello === 'vendida' ? 'Lo nuevo sale primero en el grupo VIP 👉 link en la bio' : 'Únete al grupo VIP 👉 link en la bio',
+      80,
+      1720,
+      W - 160,
+      60,
+      { tamano: 38, peso: 600, color },
+    );
+    if (firma) escribir(ctx, firma, 80, 1810, W - 160, 50, { tamano: 32, peso: 600, color, alinear: 'left' });
   } else if (tipo === 'meme') {
     // Estilo «tuit»: texto arriba sobre fondo claro y la foto abajo.
     const altoTexto = img ? 380 : H - 300;
@@ -552,12 +813,12 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
   useEffect(() => {
     let vivo = true;
     void Promise.all(
-      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma)),
+      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d)),
     ).then((urls) => vivo && setImagenes(urls));
     return () => {
       vivo = false;
     };
-  }, [d.diapositivas, p.tipo, porCodigo, firma]);
+  }, [d, p.tipo, porCodigo, firma]);
 
   async function guardar() {
     const nombre = p.titulo.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
@@ -592,6 +853,7 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
 
   return (
     <div className="mt-3">
+      {d.aviso && <p className="mb-2 rounded-md bg-bg p-2 text-label">⚠️ {d.aviso}</p>}
       <div className="flex gap-2 overflow-x-auto pb-1">
         {imagenes.length
           ? imagenes.map((url, n) => (
