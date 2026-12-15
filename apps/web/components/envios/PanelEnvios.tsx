@@ -11,6 +11,7 @@ import {
   listarEnviosPendientes,
   marcarLoteRegistrado,
   registrarLote,
+  type BoletaPorAvisar,
   type EnvioPendiente,
   type Lote,
 } from '@/lib/data/orders';
@@ -19,6 +20,7 @@ import { createClient } from '@/lib/supabase/client';
 
 import { BuscarPorDni } from './BuscarPorDni';
 import { ImportarBoletas } from './ImportarBoletas';
+import { PorAvisar } from './PorAvisar';
 
 /**
  * Envíos pendientes de registrar en Shalom Pro.
@@ -31,11 +33,15 @@ import { ImportarBoletas } from './ImportarBoletas';
  */
 export function PanelEnvios({
   storeId,
+  storeIds,
+  porAvisar,
   pendientes: pendientesIniciales,
   lotes,
   agenciaOrigen,
 }: {
   storeId: string;
+  storeIds: string[];
+  porAvisar: BoletaPorAvisar[];
   pendientes: EnvioPendiente[];
   lotes: Lote[];
   agenciaOrigen: string | null;
@@ -393,11 +399,23 @@ export function PanelEnvios({
           Boletas de Shalom
         </h2>
         <p className="mb-2 text-label text-muted">
-          Sube los PDF que te manda Shalom por WhatsApp: los empareja solo con cada pedido por DNI
-          y guarda el código para avisarle al cliente.
+          Sube los PDF que te manda Shalom (de AV y La Visera juntos): los empareja solo con cada
+          pedido por DNI y guarda el código para avisarle al cliente.
         </p>
-        <ImportarBoletas storeId={storeId} />
+        <ImportarBoletas storeIds={storeIds} />
       </section>
+
+      {porAvisar.length > 0 && (
+        <section className="mt-8">
+          <h2 className="mb-2 text-caption font-medium uppercase tracking-wide text-muted">
+            Por avisar ({porAvisar.length})
+          </h2>
+          <p className="mb-2 text-label text-muted">
+            Ya tienen boleta. Copia la lista a Notas para mandar cada aviso por WhatsApp.
+          </p>
+          <PorAvisar key={porAvisar.map((a) => a.orderId).join()} avisos={porAvisar} />
+        </section>
+      )}
 
       {lotes.length > 0 && (
         <section className="mt-8 pb-8">

@@ -10,9 +10,12 @@
  */
 
 export interface DatosBoleta {
+  /** DNI del destinatario, o su RUC si Shalom lo registró como empresa. */
   dni: string | null;
   orden: string | null;
   codigo: string | null;
+  /** Celular del destinatario según Shalom (a veces difiere del de Percha). */
+  telefono: string | null;
 }
 
 async function extraerTexto(archivo: File): Promise<string> {
@@ -48,13 +51,19 @@ export function extraerCampos(textoCrudo: string): DatosBoleta {
   const orden = ordenYCodigo?.[1] ?? null;
   const codigo = ordenYCodigo?.[2] ?? null;
 
-  // Algunas boletas dicen "DNI/RUC:" y otras solo "DNI:" — el "/RUC" es
-  // opcional para que ambas calcen.
+  // Algunas boletas dicen "DNI/RUC:", otras solo "DNI:" y, cuando el
+  // cliente se registró con RUC, solo "RUC:" — las tres calzan.
   const desdeDestinatario = texto.search(/DATOS\s+DEL\s+DESTINATARIO/i);
   const bloque = desdeDestinatario >= 0 ? texto.slice(desdeDestinatario) : texto;
-  const dni = bloque.match(/DNI(?:\/?\s*RUC)?:?\s*(\d{8,11})/i)?.[1] ?? null;
+  // El celular va pegado al documento ("DNI: … - Telefono: …") y a veces
+  // viene vacío: se lee en el mismo patrón para no tomar otro de más abajo.
+  const documento = bloque.match(
+    /(?:DNI(?:\/?\s*RUC)?|RUC):?\s*(\d{8,11})(?:\s*-\s*Tel[eé]fono:?\s*(\d{9})?\b)?/i,
+  );
+  const dni = documento?.[1] ?? null;
+  const telefono = documento?.[2] ?? null;
 
-  return { dni, orden, codigo };
+  return { dni, orden, codigo, telefono };
 }
 
 export async function leerBoletaShalom(archivo: File): Promise<DatosBoleta> {

@@ -42,6 +42,7 @@ describe('extraerCampos', () => {
       dni: null,
       orden: null,
       codigo: null,
+      telefono: null,
     });
   });
 
@@ -60,6 +61,34 @@ describe('extraerCampos', () => {
       ENTREGA
     `;
 
-    expect(extraerCampos(texto)).toEqual({ dni: '44444444', orden: '87654321', codigo: 'WXYZ' });
+    expect(extraerCampos(texto)).toEqual({
+      dni: '44444444',
+      orden: '87654321',
+      codigo: 'WXYZ',
+      telefono: '911111111',
+    });
+  });
+
+  it('reconoce al destinatario registrado con RUC ("RUC:" sin "DNI")', () => {
+    // Datos inventados, no son de ningún cliente real.
+    const texto = `
+      NRO. ORDEN: CÓDIGO: 11223344 JMT3
+      DATOS DEL REMITENTE
+      Nombre: PERSONA REMITENTE EJEMPLO DNI: 33333333 - Telefono: 900000000
+      DATOS DEL DESTINATARIO
+      Raz. Social: EMPRESA EJEMPLO RUC: 10123456789 - Telefono: 922222222
+      ENTREGA
+    `;
+
+    expect(extraerCampos(texto)).toMatchObject({ dni: '10123456789', telefono: '922222222' });
+  });
+
+  it('deja el teléfono en null si la boleta lo trae vacío', () => {
+    const texto = `
+      DATOS DEL DESTINATARIO
+      Nombre: PERSONA EJEMPLO DNI: 55555555 - Telefono: ENTREGA Direccion: ENTREGAR EN AGENCIA
+    `;
+
+    expect(extraerCampos(texto)).toMatchObject({ dni: '55555555', telefono: null });
   });
 });

@@ -13,6 +13,7 @@ import {
   type EstadoPedido,
   type Pedido,
 } from '@/lib/data/orders';
+import { mensajeBoleta } from '@/lib/shipping/aviso-boleta';
 import { createClient } from '@/lib/supabase/client';
 
 const ETIQUETA: Record<EstadoPedido, string> = {
@@ -144,24 +145,15 @@ export function FichaPedido({
    * para no tener que escribirlo a mano cada vez.
    */
   function avisarPorWhatsApp() {
-    const lineas = [
-      `¡Hola, ${pedido.customerName.split(' ')[0] ?? ''}! ☺️`,
-      '',
-      'Tu pedido ya está en camino 📦🚚',
-      '',
-      boletaUrl ? 'Te compartimos tu guía de envío:' : null,
-      boletaUrl ? '' : null,
+    const mensaje = mensajeBoleta({
+      nombre: pedido.customerName.split(' ')[0] ?? '',
+      tienda: store.name,
       boletaUrl,
-      '',
-      pedido.envio?.trackingCode ? `Clave de pedido: ${pedido.envio.trackingCode}` : null,
-      claveRecojo ? `🔑 Clave para recoger tu pedido: ${claveRecojo}` : null,
-      '',
-      `¡Gracias por elegir ${store.name}! Nos alegra mucho que hayas confiado en nosotros. 🤎`,
-      '',
-      'Cuando recibas tu pedido, nos encantaría conocer tu experiencia. Si puedes, envíanos una foto de tus prendas o de tu paquete; tu testimonio nos ayuda muchísimo y nos permite que esta familia siga creciendo. 📸',
-    ].filter((l): l is string => l !== null);
+      codigo: pedido.envio?.trackingCode ?? null,
+      clave: claveRecojo,
+    });
 
-    const url = buildWhatsAppUrl(lineas.join('\n'), pedido.customer?.phone ?? undefined);
+    const url = buildWhatsAppUrl(mensaje, pedido.customer?.phone ?? undefined);
     window.open(url, '_blank', 'noopener');
   }
 

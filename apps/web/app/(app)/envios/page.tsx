@@ -1,8 +1,13 @@
 import { redirect } from 'next/navigation';
 
 import { PanelEnvios } from '@/components/envios/PanelEnvios';
-import { getMembresia } from '@/lib/data/tienda-activa';
-import { getAgencia, listarEnviosPendientes, listarLotes } from '@/lib/data/orders';
+import { getMembresia, listarMembresias } from '@/lib/data/tienda-activa';
+import {
+  getAgencia,
+  listarEnviosPendientes,
+  listarLotes,
+  listarPorAvisar,
+} from '@/lib/data/orders';
 import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -22,10 +27,16 @@ export default async function EnviosPage() {
 
   const origenId = tienda?.shalom_origin_agency_id as number | null;
 
-  const [pendientes, lotes, agenciaOrigen] = await Promise.all([
+  // Las boletas de AV y La Visera llegan juntas: se emparejan y se avisan
+  // con todas las tiendas de la cuenta a la vez. La activa va primero.
+  const membresias = await listarMembresias(supabase);
+  const storeIds = [storeId, ...membresias.map((m) => m.storeId).filter((id) => id !== storeId)];
+
+  const [pendientes, lotes, agenciaOrigen, porAvisar] = await Promise.all([
     listarEnviosPendientes(supabase, storeId),
     listarLotes(supabase, storeId),
     origenId ? getAgencia(supabase, origenId) : Promise.resolve(null),
+    listarPorAvisar(supabase, storeIds),
   ]);
 
   return (
@@ -36,6 +47,8 @@ export default async function EnviosPage() {
 
       <PanelEnvios
         storeId={storeId}
+        storeIds={storeIds}
+        porAvisar={porAvisar}
         pendientes={pendientes}
         lotes={lotes}
         agenciaOrigen={agenciaOrigen?.name ?? null}

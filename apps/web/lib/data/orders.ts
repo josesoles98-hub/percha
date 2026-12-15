@@ -1274,63 +1274,225 @@ export interface ResultadoImportarBoleta {
   orderCode?: string;
   customerName?: string;
   shipmentId?: string;
+  /** Tienda del pedido: el PDF se guarda en la carpeta de esa tienda. */
+  storeId?: string;
+  /** Celular del cliente en Percha, para avisar si la boleta trae otro. */
+  telefonoPercha?: string | null;
 }
 
+/** Pedidos que todavía esperan su boleta (o el aviso al cliente). */
+const ESPERAN_BOLETA = ['draft', 'confirmed', 'packed'];
+
 /**
- * Busca al cliente por DNI y le guarda el código de seguimiento en su
- * envío más antiguo que todavía no tenga uno — así no hay que reconocer
- * a mano cuál boleta es de quién.
+ * Busca de quién es una boleta y le guarda el código de seguimiento.
+ *
+ * Busca en TODAS las tiendas de la cuenta: AV y La Visera se registran en
+ * el mismo día y las boletas llegan mezcladas. Primero por documento; si
+ * la boleta no lo trae, por celular. Entre los envíos del cliente que
+ * todavía no tienen código elige el del lote más reciente — antes tomaba
+ * el más antiguo y, con clientes que vuelven a comprar, la boleta caía en
+ * un pedido viejo.
  */
-export async function importarTrackingPorDni(
+export async function importarBoleta(
   supabase: SupabaseClient,
-  storeId: string,
-  dni: string,
+  storeIds: string[],
+  datos: { dni: string | null; telefono: string | null },
   trackingCode: string,
 ): Promise<ResultadoImportarBoleta> {
-  const { data: cliente } = await supabase
-    .from('customers')
-    .select('id, full_name')
-    .eq('store_id', storeId)
-    .eq('doc_number', dni)
-    .maybeSingle();
+  // Se prueba en orden: el documento tal cual; si es un RUC de persona
+  // ("10" + DNI + dígito), el DNI que lleva dentro —en Percha se guarda el
+  // DNI—; y por último el celular de la boleta.
+  const intentos: string[][] = [];
+  if (datos.dni) {
+    intentos.push(['doc_number', datos.dni]);
+    if (/^10\d{9}$/.test(datos.dni)) intentos.push(['doc_number', datos.dni.slice(2, 10)]);
+  }
+  if (datos.telefono) intentos.push(['phone', datos.telefono]);
+  if (intentos.length === 0) return { ok: false, motivo: 'La boleta no trae documento ni celular' };
 
-  if (!cliente) return { ok: false, motivo: `Ningún cliente tiene el DNI ${dni}` };
-
-  const { data: pedido } = await supabase
-    .from('orders')
-    .select('id, code, shipments!inner(id)')
-    .eq('store_id', storeId)
-    .eq('customer_id', cliente.id)
-    .is('shipments.tracking_code', null)
-    .order('created_at', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (!pedido) {
+  let clientes: Array<Record<string, unknown>> = [];
+  for (const [campo, valor] of intentos) {
+    let consulta = supabase.from('customers').select('id, full_name, phone').in('store_id', storeIds);
+    consulta =
+      campo === 'phone' ? consulta.like('phone', `%${valor}`) : consulta.eq('doc_number', valor!);
+    const { data, error } = await consulta;
+    if (error) return { ok: false, motivo: error.message };
+    if (data?.length) {
+      clientes = data;
+      break;
+    }
+  }
+  if (clientes.length === 0) {
     return {
       ok: false,
-      motivo: `${cliente.full_name} no tiene ningún envío pendiente de código`,
-      customerName: cliente.full_name as string,
+      motivo:
+        `Ningún cliente tiene el documento ${datos.dni ?? '—'}` +
+        (datos.telefono ? ` ni el celular ${datos.telefono}` : ''),
     };
   }
 
-  const envios = pedido.shipments as Array<{ id: string }>;
-  const envioId = envios[0]?.id;
-  if (!envioId) return { ok: false, motivo: 'No se encontró el envío' };
+  const { data: envios, error: errorEnvios } = await supabase
+    .from('shipments')
+    .select('id, store_id, status, created_at, export_batches(created_at), orders!inner(code, status, customer_id)')
+    .in('orders.customer_id', clientes.map((c) => c.id as string))
+    .in('orders.status', ESPERAN_BOLETA)
+    .is('tracking_code', null);
+  if (errorEnvios) return { ok: false, motivo: errorEnvios.message };
+
+  const fechaLote = (e: Record<string, unknown>) =>
+    ((e.export_batches as { created_at: string } | null)?.created_at ?? '') as string;
+  const candidatos = ((envios ?? []) as Array<Record<string, unknown>>).sort(
+    (a, b) =>
+      Number(b.status === 'exported') - Number(a.status === 'exported') ||
+      fechaLote(b).localeCompare(fechaLote(a)) ||
+      String(b.created_at).localeCompare(String(a.created_at)),
+  );
+
+  const envio = candidatos[0];
+  const pedido = envio?.orders as { code: string; customer_id: string } | undefined;
+  const cliente = clientes.find((c) => c.id === pedido?.customer_id) ?? clientes[0]!;
+  const customerName = cliente.full_name as string;
+
+  if (!envio || !pedido) {
+    return { ok: false, motivo: `${customerName} no tiene ningún envío esperando boleta`, customerName };
+  }
 
   const { error } = await supabase
     .from('shipments')
     .update({ tracking_code: trackingCode })
-    .eq('id', envioId);
+    .eq('id', envio.id as string);
 
   if (error) return { ok: false, motivo: error.message };
 
   return {
     ok: true,
-    orderCode: pedido.code as string,
-    customerName: cliente.full_name as string,
-    shipmentId: envioId,
+    orderCode: pedido.code,
+    customerName,
+    shipmentId: envio.id as string,
+    storeId: envio.store_id as string,
+    telefonoPercha: (cliente.phone as string | null) ?? null,
   };
+}
+
+/** Guarda la clave de recojo del lote (la misma para todas las tiendas). */
+export async function guardarClaveRecojo(
+  supabase: SupabaseClient,
+  storeIds: string[],
+  clave: string,
+): Promise<Resultado<null>> {
+  const { error } = await supabase.from('stores').update({ pickup_key: clave }).in('id', storeIds);
+  return { data: null, error: error?.message ?? null };
+}
+
+export interface BoletaPorAvisar {
+  orderId: string;
+  orderCode: string;
+  storeId: string;
+  tienda: string;
+  cliente: string;
+  telefono: string | null;
+  agencia: string | null;
+  codigo: string;
+  clave: string | null;
+  boletaUrl: string | null;
+}
+
+/**
+ * Pedidos que ya tienen su boleta pero todavía no se marcaron enviados:
+ * los que faltan avisar al cliente. Junta todas las tiendas de la cuenta,
+ * en el orden de las tiendas y luego por nombre.
+ */
+export async function listarPorAvisar(
+  supabase: SupabaseClient,
+  storeIds: string[],
+): Promise<BoletaPorAvisar[]> {
+  if (storeIds.length === 0) return [];
+
+  const [{ data: envios }, { data: tiendas }] = await Promise.all([
+    supabase
+      .from('shipments')
+      .select('id, store_id, tracking_code, destiny_agency_id, orders!inner(id, code, status, customers(full_name, phone))')
+      .in('store_id', storeIds)
+      .not('tracking_code', 'is', null)
+      .in('orders.status', ESPERAN_BOLETA),
+    supabase.from('stores').select('id, name, pickup_key').in('id', storeIds),
+  ]);
+
+  const filas = (envios ?? []) as Array<Record<string, unknown>>;
+  if (filas.length === 0) return [];
+
+  const agencias = await nombresDeAgencias(
+    supabase,
+    filas.map((f) => f.destiny_agency_id as number),
+  );
+  const tiendaPorId = new Map((tiendas ?? []).map((t) => [t.id as string, t]));
+
+  // Links de 30 días, uno por tienda (cada tienda tiene su carpeta).
+  const urls = new Map<string, string>();
+  await Promise.all(
+    storeIds.map(async (storeId) => {
+      const rutas = filas
+        .filter((f) => f.store_id === storeId)
+        .map((f) => `${storeId}/${f.id as string}.pdf`);
+      if (rutas.length === 0) return;
+      const { data } = await supabase.storage
+        .from('boletas-shalom')
+        .createSignedUrls(rutas, 60 * 60 * 24 * 30);
+      for (const firmada of data ?? []) {
+        if (firmada.path && firmada.signedUrl) urls.set(firmada.path, firmada.signedUrl);
+      }
+    }),
+  );
+
+  return filas
+    .map((f) => {
+      const pedido = f.orders as Record<string, unknown>;
+      const cliente = pedido.customers as { full_name: string; phone: string | null } | null;
+      const tienda = tiendaPorId.get(f.store_id as string);
+      return {
+        orderId: pedido.id as string,
+        orderCode: pedido.code as string,
+        storeId: f.store_id as string,
+        tienda: (tienda?.name as string) ?? '',
+        cliente: cliente?.full_name ?? '',
+        telefono: cliente?.phone ?? null,
+        agencia: agencias.get(f.destiny_agency_id as number) ?? null,
+        codigo: f.tracking_code as string,
+        clave: (tienda?.pickup_key as string | null) ?? null,
+        boletaUrl: urls.get(`${f.store_id as string}/${f.id as string}.pdf`) ?? null,
+      };
+    })
+    .sort(
+      (a, b) =>
+        storeIds.indexOf(a.storeId) - storeIds.indexOf(b.storeId) ||
+        a.cliente.localeCompare(b.cliente, 'es', { sensitivity: 'base' }),
+    );
+}
+
+/**
+ * Marca pedidos como enviados, pasando por "confirmado" igual que los
+ * botones de la ficha: así los triggers mueven prendas y estadísticas del
+ * cliente como siempre.
+ */
+export async function marcarEnviados(
+  supabase: SupabaseClient,
+  orderIds: string[],
+): Promise<Resultado<null>> {
+  if (orderIds.length === 0) return { data: null, error: null };
+
+  const { error: errorConfirmar } = await supabase
+    .from('orders')
+    .update({ status: 'confirmed' })
+    .in('id', orderIds)
+    .eq('status', 'draft');
+  if (errorConfirmar) return { data: null, error: errorConfirmar.message };
+
+  const { error } = await supabase
+    .from('orders')
+    .update({ status: 'shipped' })
+    .in('id', orderIds)
+    .in('status', ['confirmed', 'packed']);
+  return { data: null, error: error?.message ?? null };
 }
 
 /** La boleta en PDF del envío, si se subió una (ver migración 0016). */
