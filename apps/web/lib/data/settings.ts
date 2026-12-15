@@ -75,6 +75,15 @@ export interface PrendaEnPapelera {
   name: string | null;
   priceCents: number;
   deletedAt: string;
+  /** Copia mediana pública de la primera foto que la tenga (null = sin foto). */
+  thumbPath: string | null;
+  marca: string | null;
+  talla: string | null;
+}
+
+type Uno<T> = T | T[] | null;
+function primero<T>(v: Uno<T>): T | null {
+  return Array.isArray(v) ? (v[0] ?? null) : v;
 }
 
 /**
@@ -87,17 +96,36 @@ export async function listarPapelera(
 ): Promise<PrendaEnPapelera[]> {
   const { data } = await supabase
     .from('items')
-    .select('id, code, name, price_cents, deleted_at')
+    .select(
+      'id, code, name, price_cents, deleted_at, brands(name), sizes(label), item_photos(position, thumb_path)',
+    )
     .eq('store_id', storeId)
     .not('deleted_at', 'is', null)
     .order('deleted_at', { ascending: false });
 
-  return (data ?? []).map((fila) => ({
+  type Fila = {
+    id: string;
+    code: string;
+    name: string | null;
+    price_cents: number;
+    deleted_at: string;
+    brands: Uno<{ name: string }>;
+    sizes: Uno<{ label: string }>;
+    item_photos: { position: number; thumb_path: string | null }[] | null;
+  };
+
+  return ((data ?? []) as Fila[]).map((fila) => ({
     id: fila.id,
     code: fila.code,
     name: fila.name,
     priceCents: fila.price_cents,
     deletedAt: fila.deleted_at,
+    thumbPath:
+      [...(fila.item_photos ?? [])]
+        .sort((a, b) => a.position - b.position)
+        .find((f) => f.thumb_path)?.thumb_path ?? null,
+    marca: primero(fila.brands)?.name ?? null,
+    talla: primero(fila.sizes)?.label ?? null,
   }));
 }
 
