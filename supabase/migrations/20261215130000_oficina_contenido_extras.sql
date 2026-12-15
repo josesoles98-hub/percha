@@ -9,8 +9,9 @@
 
 -- Para no repetir: una pieza por prenda vendida o por mensaje de cliente.
 alter table public.piezas_contenido add column if not exists origen_id text;
-create unique index if not exists piezas_contenido_origen
-  on public.piezas_contenido (store_id, origen_id) where origen_id is not null;
+-- Índice completo (no parcial) para que sirva de «on conflict»; los null no chocan entre sí.
+create unique index if not exists piezas_contenido_origen_uniq
+  on public.piezas_contenido (store_id, origen_id);
 
 -- Lo que midió el analista (publicaciones propias) en cada tanda.
 alter table public.tandas_contenido add column if not exists datos jsonb;

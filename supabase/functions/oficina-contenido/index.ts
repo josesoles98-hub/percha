@@ -523,7 +523,7 @@ Tu trabajo:
    Si te paso las publicaciones PROPIAS de la tienda, eres también su analista: di qué le funcionó y haz más de eso en esta tanda.
 2. Escribe ${aj.videos_por_tanda} guiones de video y ${aj.publicaciones_por_tanda} publicaciones (mezcla carrusel, meme e historia; al menos un meme).
    - COPIA EL FORMATO, NUNCA EL CONTENIDO: toma la estructura, el gancho o el tipo de humor que funcionó y hazlo con nuestras prendas y nuestra forma de hablar. No repitas frases ni chistes textuales de otras cuentas ni las menciones.
-   - «Lo que S/X te compra» o packs: la suma de los precios reales tiene que dar ese monto o menos.
+   - «Lo que S/X te compra» o packs: la suma de los precios reales tiene que dar ese monto o menos. «Menos de S/X»: cada prenda cuesta X o menos. Haz la cuenta por dentro: en los textos nunca escribas sumas, cálculos ni correcciones tuyas.
    - Si no hay tendencias, usa formatos que funcionan en ropa vintage/thrift (POV, «lo que S/50 te compra en AV», detalle de etiqueta, antes/después del outfit, «adivina el precio», memes de comprar ropa).
 3. Usa SOLO prendas de la lista (códigos exactos). Nunca inventes precios, tallas ni marcas: en las imágenes la app pone sola la marca, la talla y el precio de cada prenda.
 4. Los videos son para grabar fácil: tomas de prendas (colgadas, en mano, detalles, etiqueta) y fotos/tomas con modelo si la prenda tiene modelo. Voz en off natural, como hablaría la dueña.
@@ -579,6 +579,38 @@ async function redactar(
   if (r.stop_reason === 'refusal' || !bloque || bloque.type !== 'text') throw new Error('La IA no respondió');
   if (r.stop_reason === 'max_tokens') throw new Error('La IA se quedó a medias; intenta otra vez');
   return JSON.parse(bloque.text) as Redaccion;
+}
+
+/**
+ * La IA a veces se pasa del monto que promete el gancho. Esto lo corrige con
+ * los precios reales:
+ *   · «menos de S/50», «bajo S/50», «hasta S/50» → cada prenda cuesta eso o menos.
+ *   · «S/50 te compra», «con S/50», «pack de S/50» → la suma no pasa de 50.
+ */
+export function ajustarAlMonto<T extends { precio: number }>(texto: string, prendas: T[]): T[] {
+  const tope = texto.match(/(?:menos de|bajo|hasta|por debajo de|m[aá]ximo)\s*S\/\s*(\d+)/i);
+  if (tope) return prendas.filter((p) => p.precio <= Number(tope[1]));
+  const total = texto.match(/S\/\s*(\d+)\s*te compra|con\s*S\/\s*(\d+)|pack\s*de\s*S\/\s*(\d+)/i);
+  if (total) {
+    const monto = Number(total[1] ?? total[2] ?? total[3]);
+    const elegidas: T[] = [];
+    let suma = 0;
+    for (const p of prendas) {
+      if (suma + p.precio <= monto) {
+        elegidas.push(p);
+        suma += p.precio;
+      }
+    }
+    return elegidas;
+  }
+  return prendas;
+}
+
+/** Busca una prenda aceptando el código exacto o solo su número («882», «#882»). */
+function buscador(prendas: Prenda[]) {
+  const porCodigo = new Map(prendas.map((p) => [p.code, p]));
+  const porNumero = new Map(prendas.map((p) => [Number(p.code.replace(/\D/g, '')), p]));
+  return (codigo: string) => porCodigo.get(codigo) ?? porNumero.get(Number(String(codigo).replace(/\D/g, '')) || -1);
 }
 
 // ── Tanda completa de una tienda ────────────────────────────────────────
@@ -677,6 +709,10 @@ async function tanda(aj: Ajustes, conAviso: boolean) {
       .single();
     if (error) throw error;
 
+    const buscar = buscador(prendas);
+    // Normaliza lo que escribió la IA («882» → código real) antes de validar.
+    for (const v of texto.videos) v.prendas = v.prendas.map((c) => buscar(c)?.code ?? c);
+    for (const p of texto.publicaciones) for (const d of p.diapositivas) if (d.prenda) d.prenda = buscar(d.prenda)?.code ?? d.prenda;
     const porCodigo = new Map(prendas.map((p) => [p.code, p]));
     const tendenciaDe = (url: string) => tendencias.find((x) => x.url === url)?.id ?? null;
     const prendasDe = (codigos: string[]) =>
@@ -699,22 +735,29 @@ async function tanda(aj: Ajustes, conAviso: boolean) {
           caption_tiktok: v.caption_tiktok,
           hashtags: v.hashtags,
         },
-        prendas: prendasDe(v.prendas),
+        prendas: ajustarAlMonto(`${v.titulo} ${v.gancho}`, prendasDe(v.prendas)),
       })),
-      ...texto.publicaciones.map((p) => ({
-        tanda_id: t.id,
-        store_id: aj.store_id,
-        tipo: p.tipo,
-        titulo: p.titulo,
-        tendencia_id: tendenciaDe(p.inspiracion_url),
-        datos: {
-          // Si la IA puso un código que no existe, la diapositiva queda solo con texto.
-          diapositivas: p.diapositivas.map((d) => ({ texto: d.texto, prenda: porCodigo.has(d.prenda) ? d.prenda : '' })),
-          caption_instagram: p.caption_instagram,
-          hashtags: p.hashtags,
-        },
-        prendas: prendasDe(p.diapositivas.map((d) => d.prenda)),
-      })),
+      ...texto.publicaciones.map((p) => {
+        const validas = ajustarAlMonto(p.titulo, prendasDe(p.diapositivas.map((d) => d.prenda)));
+        const quedan = new Set(validas.map((x) => x.code));
+        return {
+          tanda_id: t.id,
+          store_id: aj.store_id,
+          tipo: p.tipo,
+          titulo: p.titulo,
+          tendencia_id: tendenciaDe(p.inspiracion_url),
+          datos: {
+            // Código inexistente o que se pasa del monto: la diapositiva con prenda se quita
+            // (las de solo texto, como portada y cierre, se quedan).
+            diapositivas: p.diapositivas
+              .filter((d) => !d.prenda || quedan.has(d.prenda) || !porCodigo.has(d.prenda))
+              .map((d) => ({ texto: d.texto, prenda: quedan.has(d.prenda) ? d.prenda : '' })),
+            caption_instagram: p.caption_instagram,
+            hashtags: p.hashtags,
+          },
+          prendas: validas,
+        };
+      }),
     ];
     if (filas.length) await admin.from('piezas_contenido').insert(filas);
 
@@ -733,6 +776,12 @@ async function tanda(aj: Ajustes, conAviso: boolean) {
     await admin.from('tandas_contenido').insert({ store_id: aj.store_id, notas, error: mensaje });
     return { ok: false, error: mensaje };
   }
+}
+
+function textoDeError(e: unknown) {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message);
+  return String(e);
 }
 
 // ── 1. «Se fue volando»: historias VENDIDA ──────────────────────────────
@@ -948,9 +997,13 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
   const chats = await chatsRecientes(ajustesHl.hl_location_id, 100);
   const conPedido = chats
     .map((c) => ({ c, pedido: porTelefono.get((c.phone ?? '').replace(/\D/g, '').slice(-9)) }))
-    .filter((x) => x.pedido && x.c.lastMessageDirection === 'inbound')
-    .slice(0, 25);
+    // El chat tiene que haberse movido después del envío (la dueña suele responder después de la foto).
+    .filter((x) => x.pedido && x.c.lastMessageDate > new Date(x.pedido.enviado).getTime())
+    .slice(0, 30);
 
+  const conteo = { chats: chats.length, conPedido: conPedido.length, conMensajes: 0, candidatos: 0, conFoto: 0 };
+  const sinNada = () =>
+    `Reseñas: revisé ${conteo.chats} chats, ${conteo.conPedido} de clientes con pedido enviado, ${conteo.conMensajes} escribieron después del envío y ninguno mandó foto o comentario de reseña.`;
   const candidatos: Candidato[] = [];
   for (const { c, pedido } of conPedido) {
     const mensajes = await mensajesDelChat(c.id, 25).catch(() => []);
@@ -958,6 +1011,7 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
       (m) => m.direction === 'inbound' && new Date(m.dateAdded).getTime() > new Date(pedido!.enviado).getTime(),
     );
     if (!delCliente.length) continue;
+    conteo.conMensajes++;
     const textos = delCliente.map((m) => (m.body ?? '').trim()).filter(Boolean);
     const adjuntos = delCliente.flatMap((m) => m.attachments ?? []).slice(-3);
     if (!adjuntos.length && !textos.some((t) => PALABRAS_RESENA.test(t))) continue;
@@ -970,7 +1024,8 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
       fotos: [],
     });
   }
-  if (!candidatos.length) return { creadas: 0, nota: null };
+  conteo.candidatos = candidatos.length;
+  if (!candidatos.length) return { creadas: 0, nota: sinNada() };
 
   const { data: hechas } = await admin
     .from('piezas_contenido')
@@ -987,7 +1042,10 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
     }),
   );
   const conAlgo = pendientes.filter((c) => c.fotos.length || c.textos.some((t) => PALABRAS_RESENA.test(t)));
-  if (!conAlgo.length) return { creadas: 0, nota: null };
+  conteo.conFoto = pendientes.filter((c) => c.fotos.length).length;
+  if (!conAlgo.length) {
+    return { creadas: 0, nota: `Reseñas: ${conteo.candidatos} chats con adjuntos, pero ninguna imagen se pudo abrir.` };
+  }
 
   // Claude mira los textos y las fotos y decide cuáles sirven como reseña.
   const contenido: Anthropic.ContentBlockParam[] = [];
@@ -1058,7 +1116,10 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
   if (filas.length) {
     await admin.from('piezas_contenido').upsert(filas, { onConflict: 'store_id,origen_id', ignoreDuplicates: true });
   }
-  return { creadas: filas.length, nota: null };
+  return {
+    creadas: filas.length,
+    nota: filas.length ? null : `Reseñas: la IA revisó ${conAlgo.length} chats (${conteo.conFoto} con foto) y ninguno era una reseña clara.`,
+  };
 }
 
 async function diaria(storeId: string, conAviso: boolean) {
@@ -1079,7 +1140,7 @@ async function diaria(storeId: string, conAviso: boolean) {
     }
     return { ok: true, vendidas: nVendidas, resenas: r.creadas, nota: r.nota };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: textoDeError(e) };
   }
 }
 
@@ -1099,7 +1160,7 @@ const ESQUEMA_IDEAS = {
         required: ['gancho', 'idea', 'formato', 'prendas'],
         properties: {
           gancho: { type: 'string', description: 'Lo que se dice o se lee en los primeros 2 segundos.' },
-          idea: { type: 'string', description: 'Qué grabar o armar, en 1 o 2 oraciones.' },
+          idea: { type: 'string', description: 'Qué grabar o armar, en 1 o 2 oraciones, lista para la dueña (sin cálculos ni correcciones).' },
           formato: { type: 'string', enum: ['video', 'carrusel', 'meme', 'historia'] },
           prendas: { type: 'array', items: { type: 'string' }, description: 'Códigos exactos de la lista (0 a 3).' },
         },
@@ -1123,7 +1184,7 @@ async function ideas(aj: Ajustes) {
     model: MODELO,
     max_tokens: 4000,
     system: `${instrucciones(aj)}\n\nAHORA: la dueña no sabe qué grabar hoy. Dale 10 ideas rápidas y distintas, fáciles de hacer en el día. Usa los ganchos del banco cuando calcen (adaptados), y si el banco está vacío, inventa ganchos del estilo que funciona en el nicho.`,
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: ESQUEMA_IDEAS } },
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: ESQUEMA_IDEAS } },
     messages: [
       {
         role: 'user',
@@ -1138,12 +1199,20 @@ async function ideas(aj: Ajustes) {
   };
 
   const porCodigo = new Map(prendas.map((p) => [p.code, p]));
-  const usadas = [...new Set(lasIdeas.flatMap((i) => i.prendas))].filter((c) => porCodigo.has(c));
+  const buscar = buscador(prendas);
+  const limpias = lasIdeas.map((i) => ({
+    ...i,
+    prendas: ajustarAlMonto(
+      `${i.gancho} ${i.idea}`,
+      [...new Set(i.prendas.map(buscar).filter((x): x is Prenda => Boolean(x)))],
+    ).map((p) => p.code),
+  }));
+  const usadas = [...new Set(limpias.flatMap((i) => i.prendas))];
   const { error } = await admin.from('piezas_contenido').insert({
     store_id: aj.store_id,
     tipo: 'ideas',
     titulo: '💡 10 ideas para hoy',
-    datos: { ideas: lasIdeas.map((i) => ({ ...i, prendas: i.prendas.filter((c) => porCodigo.has(c)) })) },
+    datos: { ideas: limpias },
     prendas: usadas.map((c) => porCodigo.get(c)!),
   });
   if (error) throw error;
@@ -1193,7 +1262,7 @@ Deno.serve(async (req) => {
     try {
       return responder(await ideas(aj));
     } catch (e) {
-      return responder({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      return responder({ ok: false, error: textoDeError(e) });
     }
   }
 
