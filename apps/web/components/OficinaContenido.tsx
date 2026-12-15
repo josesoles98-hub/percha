@@ -1,0 +1,621 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+
+import { createClient } from '@/lib/supabase/client';
+import { useToast, vibrar } from './Toast';
+
+// ── Tipos (lo que guarda la función oficina-contenido) ──────────────────
+
+export interface PrendaPieza {
+  code: string;
+  tipo: string | null;
+  marca: string | null;
+  talla: string | null;
+  precio: number;
+  con_modelo: boolean;
+  foto: string | null;
+  foto_mediana: string | null;
+}
+
+interface DatosVideo {
+  gancho: string;
+  tomas: string[];
+  voz_en_off: string;
+  texto_pantalla: string[];
+  audio: string;
+  caption_instagram: string;
+  caption_tiktok: string;
+  hashtags: string[];
+}
+
+interface DatosPublicacion {
+  diapositivas: { texto: string; prenda: string }[];
+  caption_instagram: string;
+  hashtags: string[];
+}
+
+export interface PiezaVista {
+  id: string;
+  tanda_id: string | null;
+  tipo: 'video' | 'carrusel' | 'meme' | 'historia';
+  titulo: string;
+  tendencia_id: string | null;
+  datos: DatosVideo | DatosPublicacion;
+  prendas: PrendaPieza[];
+  estado: 'borrador' | 'aprobada' | 'descartada' | 'publicada';
+  created_at: string;
+}
+
+export interface TandaVista {
+  id: string;
+  resumen: string | null;
+  notas: string[] | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface TendenciaVista {
+  id: string;
+  cuenta: string;
+  url: string;
+  formato: string | null;
+  puntaje: number | null;
+  vistas: number | null;
+  likes: number | null;
+  comentarios: number | null;
+  analisis: { por_que: string; gancho: string; formato: string } | null;
+  publicado_at: string | null;
+}
+
+const ICONO: Record<PiezaVista['tipo'], string> = {
+  video: '🎥 Video',
+  carrusel: '🖼️ Carrusel',
+  meme: '😂 Meme',
+  historia: '📱 Historia',
+};
+
+type Pestana = 'borrador' | 'aprobada' | 'publicada';
+
+// ── Pantalla ────────────────────────────────────────────────────────────
+
+export function OficinaContenido({
+  piezas,
+  tandas,
+  tendencias,
+  marca,
+}: {
+  piezas: PiezaVista[];
+  tandas: TandaVista[];
+  tendencias: TendenciaVista[];
+  marca: string;
+}) {
+  const router = useRouter();
+  const { mostrar } = useToast();
+  const [ocupado, setOcupado] = useState<string | null>(null);
+  const [pestana, setPestana] = useState<Pestana>('borrador');
+
+  const tendenciaPorId = useMemo(() => new Map(tendencias.map((t) => [t.id, t])), [tendencias]);
+  const visibles = piezas.filter((p) => p.estado === pestana);
+  const cuenta = (e: Pestana) => piezas.filter((p) => p.estado === e).length;
+  const ultima = tandas[0];
+
+  async function crearAhora() {
+    setOcupado('ahora');
+    mostrar('Tus agentes están trabajando… tarda 1 o 2 minutos');
+    const supabase = createClient();
+    const { data, error } = await supabase.functions.invoke('oficina-contenido', { body: { tipo: 'ahora' } });
+    setOcupado(null);
+    const res = (data ?? {}) as { ok?: boolean; error?: string; piezas?: number };
+    if (error || !res.ok) mostrar(res.error ?? 'No se pudo crear. Intenta de nuevo.');
+    else {
+      vibrar();
+      mostrar(`Listo: ${res.piezas} piezas nuevas`);
+      setPestana('borrador');
+    }
+    router.refresh();
+  }
+
+  async function cambiarEstado(p: PiezaVista, estado: PiezaVista['estado']) {
+    setOcupado(p.id);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from('piezas_contenido')
+      .update({ estado, decidido_at: new Date().toISOString() })
+      .eq('id', p.id);
+    setOcupado(null);
+    if (error) return mostrar('No se pudo guardar');
+    vibrar();
+    mostrar(
+      estado === 'aprobada' ? 'Aprobada ✅' : estado === 'publicada' ? 'Marcada como publicada' : 'Descartada',
+    );
+    router.refresh();
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void crearAhora()}
+        disabled={ocupado !== null}
+        className="tap mt-4 w-full rounded-[--radius-control] bg-ink px-4 py-2.5 text-label font-semibold text-bg disabled:opacity-50"
+      >
+        {ocupado === 'ahora' ? 'Trabajando…' : '✨ Crear contenido ahora'}
+      </button>
+
+      {ultima && (
+        <section className="mt-4 rounded-[--radius-card] border border-line bg-surface p-4">
+          <p className="text-caption text-muted">
+            Última tanda ·{' '}
+            {new Date(ultima.created_at).toLocaleString('es-PE', {
+              timeZone: 'America/Lima',
+              weekday: 'short',
+              day: 'numeric',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </p>
+          {ultima.error ? (
+            <p className="mt-1 text-label">⚠️ {ultima.error}</p>
+          ) : (
+            <p className="mt-1 whitespace-pre-line text-label">{ultima.resumen}</p>
+          )}
+          {(ultima.notas ?? []).map((n) => (
+            <p key={n} className="mt-2 text-caption text-muted">
+              ℹ️ {n}
+            </p>
+          ))}
+        </section>
+      )}
+
+      <nav className="mt-5 grid grid-cols-3 gap-2">
+        {(
+          [
+            ['borrador', 'Por revisar'],
+            ['aprobada', 'Aprobadas'],
+            ['publicada', 'Publicadas'],
+          ] as [Pestana, string][]
+        ).map(([clave, etiqueta]) => (
+          <button
+            key={clave}
+            type="button"
+            onClick={() => setPestana(clave)}
+            className={`tap rounded-[--radius-control] border px-2 py-2 text-label ${
+              pestana === clave ? 'border-ink bg-ink text-bg' : 'border-line bg-surface'
+            }`}
+          >
+            {etiqueta} ({cuenta(clave)})
+          </button>
+        ))}
+      </nav>
+
+      {!visibles.length && (
+        <p className="mt-8 text-center text-muted">
+          {pestana === 'borrador'
+            ? 'No hay piezas por revisar. Toca «Crear contenido ahora» o espera la próxima tanda.'
+            : 'Todavía no hay piezas aquí.'}
+        </p>
+      )}
+
+      <div className="mt-4 space-y-4">
+        {visibles.map((p) => (
+          <Pieza
+            key={p.id}
+            pieza={p}
+            marca={marca}
+            tendencia={p.tendencia_id ? tendenciaPorId.get(p.tendencia_id) : undefined}
+            ocupado={ocupado}
+            cambiarEstado={cambiarEstado}
+          />
+        ))}
+      </div>
+
+      {tendencias.length > 0 && (
+        <details className="mt-8 rounded-[--radius-card] border border-line bg-surface p-4">
+          <summary className="tap cursor-pointer font-medium">🕵️ Lo viral en tus referentes ({tendencias.length})</summary>
+          <ul className="mt-3 space-y-3">
+            {tendencias.map((t) => (
+              <li key={t.id} className="text-label">
+                <a href={t.url} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+                  @{t.cuenta} · {t.formato ?? 'publicación'}
+                </a>
+                <span className="text-muted">
+                  {' '}
+                  · rindió {t.puntaje ?? '—'}× lo normal
+                  {t.vistas ? ` · ${t.vistas.toLocaleString('es-PE')} vistas` : ''}
+                </span>
+                {t.analisis && (
+                  <p className="mt-0.5 text-caption text-muted">
+                    {t.analisis.por_que} <b>Formato:</b> {t.analisis.formato}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+// ── Una pieza ───────────────────────────────────────────────────────────
+
+function Pieza({
+  pieza: p,
+  marca,
+  tendencia,
+  ocupado,
+  cambiarEstado,
+}: {
+  pieza: PiezaVista;
+  marca: string;
+  tendencia?: TendenciaVista;
+  ocupado: string | null;
+  cambiarEstado: (p: PiezaVista, e: PiezaVista['estado']) => void;
+}) {
+  return (
+    <article className="rounded-[--radius-card] border border-line bg-surface p-4">
+      <p className="text-caption font-medium uppercase tracking-wide text-muted">{ICONO[p.tipo]}</p>
+      <h2 className="mt-0.5 text-[1.05rem] font-semibold leading-snug">{p.titulo}</h2>
+      {tendencia && (
+        <p className="mt-1 text-caption text-muted">
+          Inspirado en{' '}
+          <a href={tendencia.url} target="_blank" rel="noopener noreferrer" className="underline">
+            @{tendencia.cuenta}
+          </a>
+          {tendencia.analisis ? ` — ${tendencia.analisis.formato}` : ''}
+        </p>
+      )}
+
+      {p.tipo === 'video' ? (
+        <Video datos={p.datos as DatosVideo} prendas={p.prendas} />
+      ) : (
+        <Publicacion pieza={p} marca={marca} />
+      )}
+
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        {p.estado === 'borrador' && (
+          <>
+            <button
+              type="button"
+              disabled={ocupado !== null}
+              onClick={() => cambiarEstado(p, 'aprobada')}
+              className="tap rounded-[--radius-control] bg-ink px-3 py-2 text-label font-semibold text-bg disabled:opacity-50"
+            >
+              ✅ Aprobar
+            </button>
+            <button
+              type="button"
+              disabled={ocupado !== null}
+              onClick={() => cambiarEstado(p, 'descartada')}
+              className="tap rounded-[--radius-control] border border-line px-3 py-2 text-label disabled:opacity-50"
+            >
+              ✋ Descartar
+            </button>
+          </>
+        )}
+        {p.estado === 'aprobada' && (
+          <button
+            type="button"
+            disabled={ocupado !== null}
+            onClick={() => cambiarEstado(p, 'publicada')}
+            className="tap col-span-2 rounded-[--radius-control] bg-ink px-3 py-2 text-label font-semibold text-bg disabled:opacity-50"
+          >
+            📤 Ya la publiqué
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function Copiar({ texto, etiqueta }: { texto: string; etiqueta: string }) {
+  const { mostrar } = useToast();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard?.writeText(texto).then(
+          () => mostrar('Copiado'),
+          () => mostrar('No se pudo copiar'),
+        );
+      }}
+      className="tap rounded-full border border-line px-2.5 py-0.5 text-caption"
+    >
+      📋 {etiqueta}
+    </button>
+  );
+}
+
+function Miniaturas({ prendas }: { prendas: PrendaPieza[] }) {
+  if (!prendas.length) return null;
+  return (
+    <div className="mt-3 flex gap-2 overflow-x-auto">
+      {prendas.map((pr) => (
+        <a key={pr.code} href={`/prenda/${pr.code}`} className="w-20 shrink-0 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={pr.foto_mediana ?? pr.foto ?? ''}
+            alt={pr.code}
+            className="aspect-[3/4] w-20 rounded-md bg-line object-cover"
+          />
+          <span className="text-[0.7rem] text-muted">
+            #{Number(pr.code.replace(/\D/g, ''))} · S/{pr.precio}
+          </span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function Video({ datos: d, prendas }: { datos: DatosVideo; prendas: PrendaPieza[] }) {
+  const hashtags = d.hashtags.map((h) => `#${h.replace(/^#/, '')}`).join(' ');
+  return (
+    <div className="mt-3 space-y-3 text-label">
+      <p>
+        <b>Gancho:</b> {d.gancho}
+      </p>
+      <div>
+        <b>Tomas para grabar:</b>
+        <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+          {d.tomas.map((t, n) => (
+            <li key={n}>{t}</li>
+          ))}
+        </ol>
+      </div>
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <b>🎙️ Voz en off</b>
+          <Copiar texto={d.voz_en_off} etiqueta="Copiar" />
+        </div>
+        <p className="mt-1 whitespace-pre-line rounded-md bg-bg p-2">{d.voz_en_off}</p>
+      </div>
+      {d.texto_pantalla.length > 0 && (
+        <p>
+          <b>Texto en pantalla:</b> {d.texto_pantalla.join(' → ')}
+        </p>
+      )}
+      <p>
+        <b>🎵 Audio:</b> {d.audio}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Copiar texto={`${d.caption_instagram}\n\n${hashtags}`} etiqueta="Caption Instagram" />
+        <Copiar texto={`${d.caption_tiktok}\n\n${hashtags}`} etiqueta="Caption TikTok" />
+      </div>
+      <Miniaturas prendas={prendas} />
+    </div>
+  );
+}
+
+// ── Publicaciones: se arman en el celular con las fotos reales ──────────
+
+const COLORES = { fondo: '#F4EFE6', tinta: '#151515', acento: '#8C2F1F', suave: '#6B645B' };
+const LETRA = '-apple-system, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif';
+
+function cargarImagen(urls: (string | null)[]): Promise<HTMLImageElement | null> {
+  const lista = urls.filter((u): u is string => Boolean(u));
+  return new Promise((resolver) => {
+    const intentar = (n: number) => {
+      if (n >= lista.length) return resolver(null);
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolver(img);
+      img.onerror = () => intentar(n + 1);
+      img.src = lista[n]!;
+    };
+    intentar(0);
+  });
+}
+
+/** Pinta la imagen cubriendo el recuadro (como object-fit: cover). */
+function cubrir(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
+  const escala = Math.max(w / img.width, h / img.height);
+  const sw = w / escala;
+  const sh = h / escala;
+  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2.6, sw, sh, x, y, w, h);
+}
+
+function partirTexto(ctx: CanvasRenderingContext2D, texto: string, ancho: number) {
+  const lineas: string[] = [];
+  for (const parrafo of texto.split('\n')) {
+    let linea = '';
+    for (const palabra of parrafo.split(/\s+/).filter(Boolean)) {
+      const prueba = linea ? `${linea} ${palabra}` : palabra;
+      if (ctx.measureText(prueba).width > ancho && linea) {
+        lineas.push(linea);
+        linea = palabra;
+      } else linea = prueba;
+    }
+    lineas.push(linea);
+  }
+  return lineas;
+}
+
+/** Escribe el texto achicando la letra hasta que entre en el alto disponible. */
+function escribir(
+  ctx: CanvasRenderingContext2D,
+  texto: string,
+  x: number,
+  y: number,
+  ancho: number,
+  alto: number,
+  opciones: { tamano: number; peso?: number; color: string; alinear?: CanvasTextAlign; centrarVertical?: boolean },
+) {
+  let tamano = opciones.tamano;
+  let lineas: string[] = [];
+  for (; tamano >= 28; tamano -= 4) {
+    ctx.font = `${opciones.peso ?? 800} ${tamano}px ${LETRA}`;
+    lineas = partirTexto(ctx, texto, ancho);
+    if (lineas.length * tamano * 1.18 <= alto) break;
+  }
+  const altoTexto = lineas.length * tamano * 1.18;
+  let cursor = opciones.centrarVertical ? y + (alto - altoTexto) / 2 : y;
+  ctx.fillStyle = opciones.color;
+  ctx.textAlign = opciones.alinear ?? 'left';
+  ctx.textBaseline = 'top';
+  const xTexto = opciones.alinear === 'center' ? x + ancho / 2 : x;
+  for (const l of lineas) {
+    ctx.fillText(l, xTexto, cursor);
+    cursor += tamano * 1.18;
+  }
+}
+
+function datoPrenda(p: PrendaPieza) {
+  return [p.marca, p.talla ? `Talla ${p.talla}` : null, `S/${p.precio}`].filter(Boolean).join(' · ');
+}
+
+async function dibujarDiapositiva(
+  tipo: PiezaVista['tipo'],
+  diap: { texto: string; prenda: string },
+  prenda: PrendaPieza | undefined,
+  marca: string,
+): Promise<string> {
+  const W = 1080;
+  const H = tipo === 'historia' ? 1920 : 1350;
+  const lienzo = document.createElement('canvas');
+  lienzo.width = W;
+  lienzo.height = H;
+  const ctx = lienzo.getContext('2d')!;
+  ctx.fillStyle = COLORES.fondo;
+  ctx.fillRect(0, 0, W, H);
+  const img = prenda ? await cargarImagen([prenda.foto, prenda.foto_mediana]) : null;
+  const firma = `@${marca.toLowerCase().replace(/\s+/g, '')}`;
+
+  if (tipo === 'historia') {
+    if (img) {
+      cubrir(ctx, img, 0, 0, W, H);
+      const sombra = ctx.createLinearGradient(0, H * 0.45, 0, H);
+      sombra.addColorStop(0, 'rgba(0,0,0,0)');
+      sombra.addColorStop(1, 'rgba(0,0,0,0.78)');
+      ctx.fillStyle = sombra;
+      ctx.fillRect(0, H * 0.45, W, H * 0.55);
+    }
+    const color = img ? '#FFFFFF' : COLORES.tinta;
+    escribir(ctx, diap.texto, 80, img ? 1250 : 500, W - 160, img ? 330 : 700, {
+      tamano: 96,
+      color,
+      centrarVertical: !img,
+      alinear: img ? 'left' : 'center',
+    });
+    if (prenda) escribir(ctx, datoPrenda(prenda), 80, 1600, W - 160, 70, { tamano: 46, peso: 600, color });
+    escribir(ctx, 'Únete al grupo VIP 👉 link en la bio', 80, 1720, W - 160, 60, { tamano: 38, peso: 600, color });
+  } else if (tipo === 'meme') {
+    // Estilo «tuit»: texto arriba sobre fondo claro y la foto abajo.
+    const altoTexto = img ? 380 : H - 300;
+    escribir(ctx, diap.texto, 80, 90, W - 160, altoTexto, {
+      tamano: img ? 64 : 92,
+      peso: 700,
+      color: COLORES.tinta,
+      centrarVertical: !img,
+      alinear: img ? 'left' : 'center',
+    });
+    if (img) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(80, 500, W - 160, H - 620, 36);
+      ctx.clip();
+      cubrir(ctx, img, 80, 500, W - 160, H - 620);
+      ctx.restore();
+    }
+    escribir(ctx, firma, 80, H - 90, W - 160, 50, { tamano: 34, peso: 600, color: COLORES.suave });
+  } else if (img) {
+    // Carrusel con prenda: foto arriba, franja con el texto y los datos abajo.
+    cubrir(ctx, img, 0, 0, W, 1030);
+    ctx.fillStyle = COLORES.fondo;
+    ctx.fillRect(0, 1030, W, H - 1030);
+    escribir(ctx, diap.texto, 70, 1065, W - 140, 150, { tamano: 60, color: COLORES.tinta });
+    if (prenda) {
+      escribir(ctx, datoPrenda(prenda), 70, 1235, W - 340, 60, { tamano: 40, peso: 600, color: COLORES.acento });
+    }
+    escribir(ctx, firma, 70, 1240, W - 140, 50, { tamano: 30, peso: 600, color: COLORES.suave, alinear: 'right' });
+  } else {
+    // Carrusel solo texto (portada o cierre).
+    escribir(ctx, diap.texto, 100, 150, W - 200, H - 400, {
+      tamano: 110,
+      color: COLORES.tinta,
+      alinear: 'center',
+      centrarVertical: true,
+    });
+    escribir(ctx, firma, 100, H - 150, W - 200, 60, { tamano: 40, peso: 600, color: COLORES.acento, alinear: 'center' });
+  }
+  return lienzo.toDataURL('image/png');
+}
+
+function Publicacion({ pieza: p, marca }: { pieza: PiezaVista; marca: string }) {
+  const d = p.datos as DatosPublicacion;
+  const { mostrar } = useToast();
+  const [imagenes, setImagenes] = useState<string[]>([]);
+  const porCodigo = useMemo(() => new Map(p.prendas.map((x) => [x.code, x])), [p.prendas]);
+
+  useEffect(() => {
+    let vivo = true;
+    void Promise.all(
+      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), marca)),
+    ).then((urls) => vivo && setImagenes(urls));
+    return () => {
+      vivo = false;
+    };
+  }, [d.diapositivas, p.tipo, porCodigo, marca]);
+
+  async function guardar() {
+    const nombre = p.titulo.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
+    const archivos = await Promise.all(
+      imagenes.map(async (url, n) => {
+        const blob = await (await fetch(url)).blob();
+        return new File([blob], `${nombre}-${n + 1}.png`, { type: 'image/png' });
+      }),
+    );
+    // En el celular: hoja de compartir → «Guardar imágenes». En la compu: descarga.
+    if (navigator.canShare?.({ files: archivos })) {
+      try {
+        await navigator.share({ files: archivos });
+        return;
+      } catch {
+        /* canceló: no pasa nada */
+        return;
+      }
+    }
+    for (const f of archivos) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(f);
+      a.download = f.name;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+    mostrar('Imágenes descargadas');
+  }
+
+  const hashtags = d.hashtags.map((h) => `#${h.replace(/^#/, '')}`).join(' ');
+  const proporcion = p.tipo === 'historia' ? 'aspect-[9/16] w-40' : 'aspect-[4/5] w-56';
+
+  return (
+    <div className="mt-3">
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {imagenes.length
+          ? imagenes.map((url, n) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={n} src={url} alt={`Diapositiva ${n + 1}`} className={`${proporcion} shrink-0 rounded-md border border-line`} />
+            ))
+          : d.diapositivas.map((_, n) => (
+              <div key={n} className={`${proporcion} shrink-0 animate-pulse rounded-md bg-line`} />
+            ))}
+      </div>
+      <p className="mt-3 whitespace-pre-line text-label">{d.caption_instagram}</p>
+      <p className="mt-1 text-caption text-muted">{hashtags}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={!imagenes.length}
+          onClick={() => void guardar()}
+          className="tap rounded-full border border-line px-2.5 py-0.5 text-caption disabled:opacity-50"
+        >
+          ⬇️ Guardar {imagenes.length > 1 ? `${imagenes.length} imágenes` : 'imagen'}
+        </button>
+        <Copiar texto={`${d.caption_instagram}\n\n${hashtags}`} etiqueta="Caption" />
+      </div>
+      <Miniaturas prendas={p.prendas} />
+    </div>
+  );
+}
