@@ -911,9 +911,10 @@ async function dibujarDiapositiva(
     espaciado(ctx, MARCA, W / 2, 96, { tamano: 22, color: 'rgba(255,255,255,0.92)', alinear: 'center' });
 
     if (datos?.sello === 'vendida') {
+      // Etiqueta arriba, bajo la marca: así no tapa la cara del modelo ni la prenda.
       ctx.fillStyle = COLORES.crema;
-      ctx.fillRect(0, 800, W, 150);
-      espaciado(ctx, 'Vendida', W / 2, 848, { tamano: 52, color: COLORES.tinta, alinear: 'center', espacio: 26, peso: 400 });
+      ctx.fillRect(W / 2 - 230, 160, 460, 104);
+      espaciado(ctx, 'Vendida', W / 2, 190, { tamano: 44, color: COLORES.tinta, alinear: 'center', espacio: 22, peso: 400 });
     }
     escribir(ctx, texto, 90, 1360, W - 180, 230, { tamano: 80, italica: true, color: '#FFFFFF' });
     if (prenda) {
@@ -925,10 +926,10 @@ async function dibujarDiapositiva(
       ctx,
       datos?.sello === 'vendida' ? 'Lo nuevo sale primero en el grupo VIP' : 'Grupo VIP · link en la bio',
       90,
-      1735,
+      1730,
       { tamano: 20, color: 'rgba(255,255,255,0.9)' },
     );
-    if (firma) espaciado(ctx, firma, W - 90, 1735, { tamano: 20, color: 'rgba(255,255,255,0.9)', alinear: 'right' });
+    if (firma) espaciado(ctx, firma, 90, 1775, { tamano: 20, color: 'rgba(255,255,255,0.75)' });
   } else if (tipo === 'meme') {
     espaciado(ctx, MARCA, 80, 80, { tamano: 20, color: COLORES.gris });
     if (img) {
