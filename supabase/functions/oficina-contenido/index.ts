@@ -127,6 +127,11 @@ interface PerfilApify {
   latestPosts?: PostApify[];
 }
 
+/** Corta un texto sin partir emojis (un emoji partido rompe el JSON que va a la IA). */
+function corto(texto: string | null | undefined, max: number) {
+  return Array.from(texto ?? '').slice(0, max).join('').toWellFormed();
+}
+
 function mediana(numeros: number[]) {
   const n = [...numeros].sort((a, b) => a - b);
   if (!n.length) return 0;
@@ -221,7 +226,7 @@ async function cazar(referentes: string[], propio: string | null): Promise<Caza>
         .map((p) => ({
           url: p.url!,
           formato: p.type === 'Video' ? 'reel' : p.type === 'Sidecar' ? 'carrusel' : 'foto',
-          texto: (p.caption ?? '').slice(0, 300),
+          texto: corto(p.caption, 300),
           vistas: p.videoPlayCount ?? p.videoViewCount ?? null,
           likes: p.likesCount ?? null,
           comentarios: p.commentsCount ?? null,
@@ -240,7 +245,7 @@ async function cazar(referentes: string[], propio: string | null): Promise<Caza>
         cuenta: perfil.username ?? '',
         url: p.url!,
         formato: p.type === 'Video' ? 'reel' : p.type === 'Sidecar' ? 'carrusel' : 'foto',
-        texto: (p.caption ?? '').slice(0, 600),
+        texto: corto(p.caption, 600),
         vistas: p.videoPlayCount ?? p.videoViewCount ?? null,
         likes: p.likesCount ?? null,
         comentarios: p.commentsCount ?? null,
@@ -316,7 +321,7 @@ async function prendasDisponibles(storeId: string): Promise<Prenda[]> {
     return {
       code: v.code as string,
       tipo: (e?.ai_tipo as string | null) ?? null,
-      descripcion: ((e?.ai_desc as string | null) ?? '').slice(0, 120) || null,
+      descripcion: corto(e?.ai_desc as string | null, 120) || null,
       marca: (v.brand_name as string | null) ?? null,
       talla: (v.size_label as string | null) ?? null,
       precio: Math.round((v.price_cents as number) / 100),
@@ -553,7 +558,7 @@ async function redactar(
     ? tendencias
         .map(
           (t) =>
-            `- ${t.url} | @${t.cuenta} | ${t.formato} | rindió ${t.puntaje}× lo normal de la cuenta | vistas ${t.vistas ?? '—'}, likes ${t.likes ?? '—'}, comentarios ${t.comentarios ?? '—'}\n  Texto: ${t.texto.replace(/\s+/g, ' ')}`,
+            `- ${t.url} | @${t.cuenta} | ${t.formato} | rindió ${t.puntaje}× lo normal de la cuenta | vistas ${t.vistas ?? '—'}, likes ${t.likes ?? '—'}, comentarios ${t.comentarios ?? '—'}\n  Texto: ${corto(t.texto.replace(/\s+/g, ' '), 600)}`,
         )
         .join('\n')
     : '(esta vez no hay publicaciones virales de referentes)';
@@ -571,7 +576,7 @@ async function redactar(
             ? propias
                 .map(
                   (p) =>
-                    `- ${p.formato} | ${p.puntaje}× lo normal | vistas ${p.vistas ?? '—'}, likes ${p.likes ?? '—'}, comentarios ${p.comentarios ?? '—'} | ${p.texto.replace(/\s+/g, ' ').slice(0, 160)}`,
+                    `- ${p.formato} | ${p.puntaje}× lo normal | vistas ${p.vistas ?? '—'}, likes ${p.likes ?? '—'}, comentarios ${p.comentarios ?? '—'} | ${corto(p.texto.replace(/\s+/g, ' '), 160)}`,
                 )
                 .join('\n')
             : '(no disponibles esta vez)'
@@ -767,9 +772,17 @@ async function tanda(aj: Ajustes, conAviso: boolean) {
           datos: {
             // Código inexistente o que se pasa del monto: la diapositiva con prenda se quita
             // (las de solo texto, como portada y cierre, se quedan).
-            diapositivas: p.diapositivas
-              .filter((d) => !d.prenda || quedan.has(d.prenda) || !porCodigo.has(d.prenda))
-              .map((d) => ({ texto: d.texto, prenda: quedan.has(d.prenda) ? d.prenda : '' })),
+            diapositivas: (() => {
+              // Una prenda aparece una sola vez por publicación: si se repite, esa lámina queda solo con texto.
+              const usadas = new Set<string>();
+              return p.diapositivas
+                .filter((d) => !d.prenda || quedan.has(d.prenda) || !porCodigo.has(d.prenda))
+                .map((d) => {
+                  const prenda = quedan.has(d.prenda) && !usadas.has(d.prenda) ? d.prenda : '';
+                  if (prenda) usadas.add(prenda);
+                  return { texto: d.texto, prenda };
+                });
+            })(),
             caption_instagram: p.caption_instagram,
             hashtags: p.hashtags,
           },
@@ -1071,7 +1084,7 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
     contenido.push({
       type: 'text',
       text: `CHAT ${n} · agencia de destino: ${c.agencia ?? '—'}\nMensajes del cliente después de enviarle su pedido:\n${
-        c.textos.map((t) => `- ${t.slice(0, 300)}`).join('\n') || '(solo fotos)'
+        c.textos.map((t) => `- ${corto(t, 300)}`).join('\n') || '(solo fotos)'
       }\nFotos: ${c.fotos.length}`,
     });
     c.fotos.forEach((img, i) => {
@@ -1323,7 +1336,7 @@ async function explorar(aj: Ajustes) {
       cuenta: p.ownerUsername!,
       url: p.url!,
       formato: p.type === 'Video' ? 'reel' : p.type === 'Sidecar' ? 'carrusel' : 'foto',
-      texto: (p.caption ?? '').slice(0, 600),
+      texto: corto(p.caption, 600),
       vistas: p.videoPlayCount ?? p.videoViewCount ?? null,
       likes: p.likesCount ?? null,
       comentarios: p.commentsCount ?? null,
@@ -1359,7 +1372,7 @@ async function explorar(aj: Ajustes) {
         ([u, x]) =>
           `@${u} | ${x.posts.length} publicaciones en los hashtags | mejor: ${Math.round(x.mejor * 10) / 10}× lo normal\n${x.posts
             .slice(0, 3)
-            .map((p) => `  - ${p.type === 'Video' ? 'reel' : p.type === 'Sidecar' ? 'carrusel' : 'foto'}: ${(p.caption ?? '').replace(/\s+/g, ' ').slice(0, 160)}`)
+            .map((p) => `  - ${p.type === 'Video' ? 'reel' : p.type === 'Sidecar' ? 'carrusel' : 'foto'}: ${corto((p.caption ?? '').replace(/\s+/g, ' '), 160)}`)
             .join('\n')}`,
       )
       .join('\n');
