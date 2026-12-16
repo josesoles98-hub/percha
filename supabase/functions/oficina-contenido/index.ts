@@ -534,7 +534,8 @@ Tu trabajo:
    - COPIA EL FORMATO, NUNCA EL CONTENIDO: toma la estructura, el gancho o el tipo de humor que funcionó y hazlo con nuestras prendas y nuestra forma de hablar. No repitas frases ni chistes textuales de otras cuentas ni las menciones.
    - «Lo que S/X te compra» o packs: la suma de los precios reales tiene que dar ese monto o menos. «Menos de S/X»: cada prenda cuesta X o menos. Haz la cuenta por dentro: en los textos nunca escribas sumas, cálculos ni correcciones tuyas.
    - Si no hay tendencias, usa formatos que funcionan en ropa vintage/thrift (POV, «lo que S/50 te compra en AV», detalle de etiqueta, antes/después del outfit, «adivina el precio», memes de comprar ropa).
-3. Usa SOLO prendas de la lista (códigos exactos). Nunca inventes precios, tallas ni marcas: en las imágenes la app pone sola la marca, la talla y el precio de cada prenda.
+3. En Instagram solo se muestra lo más bonito: elige prendas con ★ marca reconocida y con foto de modelo. Una prenda sin marca conocida solo si no hay otra opción para la idea.
+   Usa SOLO prendas de la lista (códigos exactos). Nunca inventes precios, tallas ni marcas: en las imágenes la app pone sola la marca, la talla y el precio de cada prenda.
 4. Los videos son para grabar fácil: tomas de prendas (colgadas, en mano, detalles, etiqueta) y fotos/tomas con modelo si la prenda tiene modelo. Voz en off natural, como hablaría la dueña.
 5. Memes: humor sano del mundo de comprar ropa (la billetera, el «solo voy a mirar», la talla perfecta que se va volando, el grupo VIP a las 8pm…). Nada ofensivo, nada de política, nada con personas reales o famosas.
 6. ESTÉTICA: la marca se ve elegante y editorial (como una revista de moda vintage), no como oferta de mercado. En los textos de las imágenes nada de emojis, signos de exclamación seguidos ni MAYÚSCULAS gritadas: frases cortas, sobrias y con estilo. Los emojis solo van en el caption, y pocos (1 o 2).
@@ -552,7 +553,7 @@ async function redactar(
   const lista = prendas
     .map(
       (p) =>
-        `${p.code} | ${p.tipo ?? 'prenda'} | ${p.marca ?? 'sin marca'} | talla ${p.talla ?? '?'} | S/${p.precio}${p.con_modelo ? ' | foto con modelo' : ''}${p.descripcion ? ` | ${p.descripcion}` : ''}`,
+        `${p.code} | ${p.tipo ?? 'prenda'} | ${p.marca ?? 'sin marca'}${marcaReconocida(p.marca) ? ' ★ marca reconocida' : ''} | talla ${p.talla ?? '?'} | S/${p.precio}${p.con_modelo ? ' | foto con modelo' : ''}${p.descripcion ? ` | ${p.descripcion}` : ''}`,
     )
     .join('\n');
   const virales = tendencias.length
@@ -816,6 +817,30 @@ function textoDeError(e: unknown) {
   return String(e);
 }
 
+// ── Marcas que lucen en Instagram ───────────────────────────────────────
+// Pedido de la dueña (15/12): en Instagram solo se muestran marcas
+// reconocidas y lo más bonito. Las prendas genéricas se venden igual en el
+// grupo, pero no van a redes.
+const MARCAS_RECONOCIDAS = new RegExp(
+  '\\b(' +
+    [
+      'ralph lauren', 'polo', 'lacoste', 'tommy', 'hilfiger', 'nike', 'adidas', 'puma', 'fila', 'under armour', 'reebok',
+      'new balance', 'champion', 'columbia', 'north face', 'patagonia', 'carhartt', 'levi', 'lee', 'wrangler', 'dickies',
+      'calvin klein', 'guess', 'gap', 'old navy', 'abercrombie', 'hollister', 'american eagle', 'banana republic',
+      'j\\.? ?crew', 'izod', 'nautica', 'chaps', 'eddie bauer', 'timberland', 'dc', 'vans', 'converse', 'quiksilver',
+      'billabong', 'element', 'volcom', 'oakley', 'harley', 'nfl', 'nba', 'mlb', 'nhl', 'disney', 'pink', 'victoria',
+      'michael kors', 'kenzo', 'boss', 'hugo', 'armani', 'diesel', 'zara', 'h&m', 'uniqlo', 'stussy', 'supreme', 'jordan',
+      'starter', 'russell', 'kappa', 'umbro', 'brooks brothers', 'vineyard vines', 'perry ellis', 'dockers', 'columbia',
+      'the north face', 'marmot', 'helly hansen', 'lands.? ?end', 'l\\.? ?l\\.? ?bean', 'ecko', 'fubu', 'rocawear',
+    ].join('|') +
+    ')\\b',
+  'i',
+);
+
+export function marcaReconocida(marca: string | null | undefined) {
+  return Boolean(marca && MARCAS_RECONOCIDAS.test(marca));
+}
+
 // ── 1. «Se fue volando»: historias VENDIDA ──────────────────────────────
 
 /** Hashtags fijos de las piezas que no escribe la IA. */
@@ -841,16 +866,19 @@ async function vendidas(storeId: string) {
     .in('origen_id', items.map((i) => `vendida:${i.code}`));
   const ya = new Set((hechas ?? []).map((h) => h.origen_id as string));
 
-  // Primero las que tienen foto con modelo (la foto del modelo va en la posición 1).
-  const nuevas = items
-    .filter((i) => !ya.has(`vendida:${i.code}`))
-    .sort((a, b) => Number(b.con_modelo) - Number(a.con_modelo))
-    .slice(0, 6);
+  // Solo con foto de modelo (va en la posición 1) y de marca reconocida: es lo que luce en Instagram.
+  const candidatas = items.filter((i) => !ya.has(`vendida:${i.code}`) && i.con_modelo);
+  if (!candidatas.length) return 0;
+  const { data: vista } = await admin
+    .from('items_view')
+    .select('id, brand_name, size_label, price_cents')
+    .in('id', candidatas.map((i) => i.id as string));
+  const conMarca = new Set((vista ?? []).filter((v) => marcaReconocida(v.brand_name as string | null)).map((v) => v.id as string));
+  const nuevas = candidatas.filter((i) => conMarca.has(i.id as string)).slice(0, 4);
   if (!nuevas.length) return 0;
 
   const ids = nuevas.map((i) => i.id as string);
-  const [{ data: vista }, { data: fotos }] = await Promise.all([
-    admin.from('items_view').select('id, brand_name, size_label, price_cents').in('id', ids),
+  const [{ data: fotos }] = await Promise.all([
     admin
       .from('item_photos')
       .select('item_id, storage_path, thumb_path, position')
