@@ -142,12 +142,21 @@ export default async function InventarioPage({
         resumen={resumen}
       />
 
-      <Link
-        href="/vender"
-        className="tap mt-3 flex items-center justify-center gap-2 rounded-[--radius-control] bg-accent px-4 py-3 font-medium text-accent-ink"
-      >
-        ⚡ Venta rápida
-      </Link>
+      <div className="mt-3 flex gap-2">
+        <Link
+          href="/vender"
+          className="tap flex flex-1 items-center justify-center gap-2 rounded-[--radius-control] bg-accent px-4 py-3 font-medium text-accent-ink"
+        >
+          ⚡ Venta rápida
+        </Link>
+        {/* Las prendas que todavía no tienen foto de modelo (18/12/2026). */}
+        <Link
+          href="/modelos"
+          className="tap flex items-center justify-center gap-1.5 rounded-[--radius-control] border border-line bg-surface px-4 py-3 text-label font-medium"
+        >
+          📸 Falta modelo
+        </Link>
+      </div>
 
       <div className="flex items-center justify-between gap-3 py-3">
         <p className="text-caption text-muted">{cuenta}</p>

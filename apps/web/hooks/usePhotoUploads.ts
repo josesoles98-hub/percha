@@ -92,7 +92,7 @@ async function conCupoHd<T>(tarea: () => Promise<T>): Promise<T> {
 // se usa el valor de siempre (2048) para que nunca falle una subida por esto.
 const ladoHdPorTienda = new Map<string, Promise<number>>();
 
-function leerLadoHd(storeId: string): Promise<number> {
+export function leerLadoHd(storeId: string): Promise<number> {
   let consulta = ladoHdPorTienda.get(storeId);
   if (!consulta) {
     consulta = (async () => {

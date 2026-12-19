@@ -408,6 +408,16 @@ export function ItemDetail({
             </Link>
           )}
 
+          {/* Sin foto de modelo: se la pone en /modelos con la foto ya cargada. */}
+          {!item.conModelo && (
+            <Link
+              href={`/modelos?prenda=${item.code}`}
+              className="tap flex w-full items-center justify-center rounded-[--radius-control] border border-line bg-surface py-3 font-medium"
+            >
+              📸 Poner foto de modelo
+            </Link>
+          )}
+
           {/* Convertir en pedido: solo tiene sentido si aún no se vendió. */}
           {(item.effectiveStatus === 'available' || item.effectiveStatus === 'reserved') && (
             <Link
