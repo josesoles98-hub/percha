@@ -734,6 +734,53 @@ const SERIF = 'ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roma
 const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const MARCA = 'AMERICAN VINTAGE CLUB';
 
+/** Logo de cada marca (public/logos, bajados de Wikimedia Commons el 19/12). */
+const LOGOS: [RegExp, string][] = [
+  [/jordan/i, 'jordan'],
+  [/nike/i, 'nike'],
+  [/adidas/i, 'adidas'],
+  [/under ?armou?r/i, 'under-armour'],
+  [/champion/i, 'champion'],
+  [/puma/i, 'puma'],
+  [/fila/i, 'fila'],
+  [/reebok/i, 'reebok'],
+  [/asics/i, 'asics'],
+  [/tommy|hilfiger/i, 'tommy-hilfiger'],
+  [/lacoste/i, 'lacoste'],
+  [/ralph lauren|polo by ralph/i, 'ralph-lauren'],
+  [/calvin klein/i, 'calvin-klein'],
+  [/columbia/i, 'columbia'],
+  [/north face/i, 'the-north-face'],
+  [/carhartt/i, 'carhartt'],
+  [/harley/i, 'harley-davidson'],
+  [/\bnfl\b/i, 'nfl'],
+  [/\bnba\b/i, 'nba'],
+  [/\bmlb\b/i, 'mlb'],
+];
+
+function logoDe(marca: string | null) {
+  if (!marca) return null;
+  const hallado = LOGOS.find(([re]) => re.test(marca));
+  return hallado ? `/logos/${hallado[1]}.svg` : null;
+}
+
+/** Logo a color sobre una placa crema, alineado a la izquierda. Devuelve true si lo dibujó. */
+async function ponerLogo(ctx: CanvasRenderingContext2D, marca: string | null, x: number, y: number) {
+  const url = logoDe(marca);
+  const img = url ? await cargarImagen([url]) : null;
+  if (!img || !img.width || !img.height) return false;
+  const maxW = 300;
+  const maxH = 84;
+  const escala = Math.min(maxW / img.width, maxH / img.height);
+  const w = img.width * escala;
+  const h = img.height * escala;
+  const pad = 26;
+  ctx.fillStyle = COLORES.crema;
+  ctx.fillRect(x, y, w + pad * 2, maxH + pad * 2);
+  ctx.drawImage(img, x + pad, y + pad + (maxH - h) / 2, w, h);
+  return true;
+}
+
 /** Imágenes ya dibujadas de cada pieza (id → data URLs): las usa «Aprobar» para subirlas. */
 const IMAGENES = new Map<string, string[]>();
 
@@ -974,6 +1021,7 @@ async function dibujarDiapositiva(
       ctx.lineWidth = 2;
       ctx.strokeRect(W / 2 - 210, 160, 420, 90);
       espaciado(ctx, 'Disponible', W / 2, 186, { tamano: 36, color: '#FFFFFF', alinear: 'center', espacio: 16, peso: 400 });
+      await ponerLogo(ctx, prenda?.marca ?? null, 90, 1090);
       escribir(ctx, texto, 90, 1250, W - 180, 110, { tamano: 76, italica: true, color: '#FFFFFF' });
       if (prenda) {
         espaciado(ctx, datosPrenda(prenda), 90, 1390, { tamano: 26, color: 'rgba(255,255,255,0.92)' });
@@ -997,6 +1045,7 @@ async function dibujarDiapositiva(
       if (firma) espaciado(ctx, firma, W / 2, 1730, { tamano: 20, color: 'rgba(255,255,255,0.75)', alinear: 'center' });
       return lienzo.toDataURL('image/jpeg', 0.92);
     }
+    if (datos?.sello === 'vendida') await ponerLogo(ctx, prenda?.marca ?? null, 90, 1200);
     escribir(ctx, texto, 90, 1360, W - 180, 230, { tamano: 80, italica: true, color: '#FFFFFF' });
     if (prenda) {
       espaciado(ctx, datosPrenda(prenda), 90, 1620, { tamano: 24, color: 'rgba(255,255,255,0.9)' });
