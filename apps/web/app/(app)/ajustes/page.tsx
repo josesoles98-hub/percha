@@ -45,6 +45,10 @@ export default async function AjustesPage() {
         )}
       </header>
 
+      <Seccion titulo="Almacén">
+        <Fila href="/ajustes/vendidas" icono="🛍" etiqueta="Vendidas y separadas (con foto)" />
+      </Seccion>
+
       <Seccion titulo="Tienda">
         <Fila href="/ajustes/tienda" icono="🏪" etiqueta="Datos de la tienda" valor={store.name} />
         <Fila
