@@ -34,8 +34,13 @@ interface DatosPublicacion {
   diapositivas: { texto: string; prenda: string }[];
   caption_instagram: string;
   hashtags: string[];
-  /** Historias automáticas: «vendida» (prenda que se vendió) o «resena» (cliente contento). */
-  sello?: 'vendida' | 'resena';
+  /** Historias automáticas: «vendida», «disponible» (prenda a la venta) o «resena» (cliente contento). */
+  sello?: 'vendida' | 'disponible' | 'resena';
+  /** Disponible: número corto (1050) y link a la página de la prenda con el botón «La quiero». */
+  numero?: string;
+  link?: string | null;
+  /** Disponible: texto listo para el estado de WhatsApp (con el link). */
+  texto_whatsapp?: string;
   cita?: string;
   ciudad?: string;
   foto?: string | null;
@@ -222,19 +227,50 @@ export function OficinaContenido({
     router.refresh();
   }
 
+  /** Guarda en la pieza el estado nuevo; al aprobar una historia sube su imagen para poder programarla. */
+  async function guardarEstado(p: PiezaVista, estado: PiezaVista['estado']) {
+    const supabase = createClient();
+    const cambios: Record<string, unknown> = { estado, decidido_at: new Date().toISOString() };
+    const listas = IMAGENES.get(p.id);
+    if (estado === 'aprobada' && p.tipo !== 'ideas' && p.tipo !== 'video' && listas?.length) {
+      const { data: fila } = await supabase.from('piezas_contenido').select('store_id, datos').eq('id', p.id).single();
+      if (fila) {
+        const urls: string[] = [];
+        for (const [n, url] of listas.entries()) {
+          const ruta = `${fila.store_id}/piezas/${p.id}-${n + 1}.jpg`;
+          const blob = await (await fetch(url)).blob();
+          const { error } = await supabase.storage.from('contenido').upload(ruta, blob, { contentType: 'image/jpeg', upsert: true });
+          if (!error) urls.push(supabase.storage.from('contenido').getPublicUrl(ruta).data.publicUrl);
+        }
+        if (urls.length) cambios.datos = { ...(fila.datos as object), imagenes: urls };
+      }
+    }
+    const { error } = await supabase.from('piezas_contenido').update(cambios).eq('id', p.id);
+    return !error;
+  }
+
   async function cambiarEstado(p: PiezaVista, estado: PiezaVista['estado']) {
     setOcupado(p.id);
-    const supabase = createClient();
-    const { error } = await supabase
-      .from('piezas_contenido')
-      .update({ estado, decidido_at: new Date().toISOString() })
-      .eq('id', p.id);
+    const ok = await guardarEstado(p, estado);
     setOcupado(null);
-    if (error) return mostrar('No se pudo guardar');
+    if (!ok) return mostrar('No se pudo guardar');
     vibrar();
     mostrar(
       estado === 'aprobada' ? 'Aprobada ✅' : estado === 'publicada' ? 'Marcada como publicada' : 'Descartada',
     );
+    router.refresh();
+  }
+
+  /** «Aprobar todas las historias» de un toque (pedido de la dueña 19/12). */
+  async function aprobarHistorias() {
+    const historias = visibles.filter((p) => p.tipo === 'historia');
+    if (historias.some((p) => !IMAGENES.get(p.id)?.length)) return mostrar('Espera un segundo a que carguen las imágenes');
+    setOcupado('todas');
+    let bien = 0;
+    for (const p of historias) if (await guardarEstado(p, 'aprobada')) bien++;
+    setOcupado(null);
+    vibrar();
+    mostrar(`${bien} historias aprobadas ✅`);
     router.refresh();
   }
 
@@ -325,6 +361,19 @@ export function OficinaContenido({
             ? 'No hay piezas por revisar. Toca «Crear contenido ahora» o espera la próxima tanda.'
             : 'Todavía no hay piezas aquí.'}
         </p>
+      )}
+
+      {pestana === 'borrador' && visibles.filter((p) => p.tipo === 'historia').length > 1 && (
+        <button
+          type="button"
+          disabled={ocupado !== null}
+          onClick={() => void aprobarHistorias()}
+          className="tap mt-4 w-full rounded-[--radius-control] bg-ink px-3 py-3 text-label font-semibold text-bg disabled:opacity-50"
+        >
+          {ocupado === 'todas'
+            ? 'Aprobando…'
+            : `✅ Aprobar las ${visibles.filter((p) => p.tipo === 'historia').length} historias`}
+        </button>
       )}
 
       <div className="mt-4 space-y-4">
@@ -685,6 +734,9 @@ const SERIF = 'ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roma
 const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const MARCA = 'AMERICAN VINTAGE CLUB';
 
+/** Imágenes ya dibujadas de cada pieza (id → data URLs): las usa «Aprobar» para subirlas. */
+const IMAGENES = new Map<string, string[]>();
+
 function cargarImagen(urls: (string | null)[]): Promise<HTMLImageElement | null> {
   const lista = urls.filter((u): u is string => Boolean(u));
   return new Promise((resolver) => {
@@ -916,6 +968,35 @@ async function dibujarDiapositiva(
       ctx.fillRect(W / 2 - 230, 160, 460, 104);
       espaciado(ctx, 'Vendida', W / 2, 190, { tamano: 44, color: COLORES.tinta, alinear: 'center', espacio: 22, peso: 400 });
     }
+    if (datos?.sello === 'disponible') {
+      // Etiqueta de contorno fino (la de «vendida» es rellena): se lee como «a la venta».
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(W / 2 - 210, 160, 420, 90);
+      espaciado(ctx, 'Disponible', W / 2, 186, { tamano: 36, color: '#FFFFFF', alinear: 'center', espacio: 16, peso: 400 });
+      escribir(ctx, texto, 90, 1250, W - 180, 110, { tamano: 76, italica: true, color: '#FFFFFF' });
+      if (prenda) {
+        espaciado(ctx, datosPrenda(prenda), 90, 1390, { tamano: 26, color: 'rgba(255,255,255,0.92)' });
+        escribir(ctx, `S/ ${prenda.precio}`, 90, 1378, W - 180, 60, { tamano: 44, color: '#FFFFFF', alinear: 'right' });
+      }
+      // Recuadro crema con lo que hay que escribir para pedirla.
+      ctx.fillStyle = COLORES.crema;
+      ctx.fillRect(90, 1470, W - 180, 150);
+      espaciado(ctx, 'Pídela por WhatsApp', W / 2, 1497, { tamano: 20, color: COLORES.gris, alinear: 'center' });
+      escribir(ctx, `escribe «quiero ${datos.numero ?? ''}»`, 110, 1535, W - 220, 70, {
+        tamano: 54,
+        italica: true,
+        color: COLORES.tinta,
+        alinear: 'center',
+      });
+      espaciado(ctx, 'Link en la bio · o responde esta historia', W / 2, 1680, {
+        tamano: 20,
+        color: 'rgba(255,255,255,0.9)',
+        alinear: 'center',
+      });
+      if (firma) espaciado(ctx, firma, W / 2, 1730, { tamano: 20, color: 'rgba(255,255,255,0.75)', alinear: 'center' });
+      return lienzo.toDataURL('image/jpeg', 0.92);
+    }
     escribir(ctx, texto, 90, 1360, W - 180, 230, { tamano: 80, italica: true, color: '#FFFFFF' });
     if (prenda) {
       espaciado(ctx, datosPrenda(prenda), 90, 1620, { tamano: 24, color: 'rgba(255,255,255,0.9)' });
@@ -998,11 +1079,14 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
     let vivo = true;
     void Promise.all(
       d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d)),
-    ).then((urls) => vivo && setImagenes(urls));
+    ).then((urls) => {
+      IMAGENES.set(p.id, urls);
+      if (vivo) setImagenes(urls);
+    });
     return () => {
       vivo = false;
     };
-  }, [d, p.tipo, porCodigo, firma]);
+  }, [d, p.id, p.tipo, porCodigo, firma]);
 
   async function guardar() {
     const nombre = p.titulo.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
@@ -1060,6 +1144,17 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
           ⬇️ Guardar {imagenes.length > 1 ? `${imagenes.length} imágenes` : 'imagen'}
         </button>
         <Copiar texto={`${d.caption_instagram}\n\n${hashtags}`} etiqueta="Caption" />
+        {d.texto_whatsapp && <Copiar texto={d.texto_whatsapp} etiqueta="Texto WhatsApp" />}
+        {d.link && (
+          <a
+            href={d.link}
+            target="_blank"
+            rel="noreferrer"
+            className="tap rounded-full border border-line px-2.5 py-0.5 text-caption"
+          >
+            🔗 Ver página de la prenda
+          </a>
+        )}
       </div>
       <Miniaturas prendas={p.prendas} />
     </div>

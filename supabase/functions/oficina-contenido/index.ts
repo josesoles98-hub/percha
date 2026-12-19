@@ -935,6 +935,135 @@ async function vendidas(storeId: string) {
   return filas.length;
 }
 
+// ── 1b. Historias DISPONIBLE: prendas a la venta, con foto de modelo ────
+
+const APP_URL = (Deno.env.get('PERCHA_URL') ?? 'https://tienda-app-omega.vercel.app').replace(/\/$/, '');
+
+/** Historias del día entre vendidas y disponibles (pedido de la dueña 19/12: «publicar más»). */
+const HISTORIAS_POR_DIA = 6;
+/** Una prenda no vuelve a salir en historia antes de estos días. */
+const DIAS_SIN_REPETIR = 21;
+
+const FRASES_DISPONIBLE = [
+  'Pieza única',
+  'Recién llegada',
+  'Solo hay una',
+  'Para los que saben',
+  'Vintage de verdad',
+  'Antes que se vaya',
+];
+
+/** Número corto del código: PR-001050 → 1050. */
+function numeroCorto(code: string) {
+  return String(Number(code.replace(/\D/g, '')));
+}
+
+async function disponibles(storeId: string, cuantas: number) {
+  if (cuantas <= 0) return 0;
+  const { data: tienda } = await admin.from('stores').select('catalog_slug').eq('id', storeId).maybeSingle();
+  const slug = (tienda?.catalog_slug as string | null) ?? null;
+
+  const { data: items } = await admin
+    .from('items')
+    .select('id, code, created_at')
+    .eq('store_id', storeId)
+    .eq('status', 'available')
+    .eq('con_modelo', true)
+    .gt('price_cents', 0)
+    .is('deleted_at', null)
+    .not('ai_desc', 'ilike', '%gorra%')
+    .order('created_at', { ascending: false })
+    .limit(400);
+  if (!items?.length) return 0;
+
+  // Las que ya salieron en historia hace poco no se repiten.
+  const desde = new Date(Date.now() - DIAS_SIN_REPETIR * 86400000).toISOString();
+  const { data: recientes } = await admin
+    .from('piezas_contenido')
+    .select('origen_id')
+    .eq('store_id', storeId)
+    .like('origen_id', 'disponible:%')
+    .gte('created_at', desde);
+  const yaSalio = new Set((recientes ?? []).map((r) => String(r.origen_id).split(':')[1]));
+
+  const { data: vista } = await admin
+    .from('items_view')
+    .select('id, brand_name, size_label, price_cents')
+    .in('id', items.map((i) => i.id as string));
+  const datosDe = new Map((vista ?? []).map((v) => [v.id as string, v]));
+  const candidatas = items.filter(
+    (i) => !yaSalio.has(i.code as string) && marcaReconocida(datosDe.get(i.id as string)?.brand_name as string | null),
+  );
+  if (!candidatas.length) return 0;
+
+  // Mitad de lo más nuevo y mitad al azar del resto, para que rote todo el stock.
+  const nuevas = Math.ceil(cuantas / 2);
+  const elegidas = candidatas.slice(0, nuevas);
+  const resto = candidatas.slice(nuevas).sort(() => Math.random() - 0.5);
+  elegidas.push(...resto.slice(0, cuantas - elegidas.length));
+
+  const ids = elegidas.map((i) => i.id as string);
+  const { data: fotos } = await admin
+    .from('item_photos')
+    .select('item_id, storage_path, thumb_path, position')
+    .in('item_id', ids)
+    .eq('status', 'ready')
+    .order('position');
+  const fotoDe = new Map<string, { storage_path: string; thumb_path: string | null }>();
+  for (const f of fotos ?? []) if (!fotoDe.has(f.item_id)) fotoDe.set(f.item_id, f);
+  const conFoto = elegidas.filter((i) => fotoDe.has(i.id as string));
+  if (!conFoto.length) return 0;
+  const firmadas = await admin.storage
+    .from('item-photos')
+    .createSignedUrls(conFoto.map((i) => fotoDe.get(i.id as string)!.storage_path), 30 * 86400);
+  const urlDe = new Map((firmadas.data ?? []).map((x) => [x.path, x.signedUrl]));
+
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  const filas = conFoto.map((i, n) => {
+    const v = datosDe.get(i.id as string);
+    const f = fotoDe.get(i.id as string)!;
+    const marca = (v?.brand_name as string | null) ?? null;
+    const talla = (v?.size_label as string | null) ?? null;
+    const precio = Math.round(((v?.price_cents as number | null) ?? 0) / 100);
+    const num = numeroCorto(i.code as string);
+    const link = slug ? `${APP_URL}/c/${slug}/${num}` : null;
+    const prenda: Prenda = {
+      code: i.code as string,
+      tipo: null,
+      descripcion: null,
+      marca,
+      talla,
+      precio,
+      con_modelo: true,
+      foto: urlDe.get(f.storage_path) ?? null,
+      foto_mediana: f.thumb_path ? `${URL_SUPABASE}/storage/v1/object/public/item-thumbs/${f.thumb_path}` : null,
+    };
+    const detalle = [marca, talla ? `talla ${talla}` : null, `S/${precio}`].filter(Boolean).join(' · ');
+    return {
+      store_id: storeId,
+      tipo: 'historia',
+      titulo: `Disponible: ${[marca, talla ? `talla ${talla}` : null].filter(Boolean).join(' · ') || i.code}`,
+      origen_id: `disponible:${i.code}:${hoy}`,
+      datos: {
+        sello: 'disponible',
+        diapositivas: [{ texto: FRASES_DISPONIBLE[(Number(num) + n) % FRASES_DISPONIBLE.length]!, prenda: i.code }],
+        numero: num,
+        link,
+        caption_instagram: `Disponible ✨ ${detalle}\n\nEscríbenos «quiero ${num}» por WhatsApp o responde esta historia.`,
+        texto_whatsapp: `✨ Disponible: ${detalle}\nPídela aquí 👉 ${link ?? `escríbenos «quiero ${num}»`}`,
+        hashtags: HASHTAGS_BASE,
+      },
+      prendas: [prenda],
+    };
+  });
+  const { error } = await admin.from('piezas_contenido').upsert(filas, {
+    onConflict: 'store_id,origen_id',
+    ignoreDuplicates: true,
+  });
+  if (error) throw error;
+  return filas.length;
+}
+
 // ── 2. Reseñas de clientes (WhatsApp vía HighLevel) ─────────────────────
 
 const ESQUEMA_RESENAS = {
@@ -1185,11 +1314,17 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
 async function diaria(storeId: string, conAviso: boolean) {
   try {
     const [nVendidas, r] = await Promise.all([vendidas(storeId), resenas(storeId)]);
-    const total = nVendidas + r.creadas;
+    // Lo que no llenan las vendidas lo llenan prendas disponibles (mínimo 3 al día).
+    const nDisponibles = await disponibles(storeId, Math.max(3, HISTORIAS_POR_DIA - nVendidas));
+    const total = nVendidas + nDisponibles + r.creadas;
     if (conAviso && total) {
-      const partes = [nVendidas ? `${nVendidas} historias de vendidas` : '', r.creadas ? `${r.creadas} reseñas` : '']
+      const partes = [
+        nDisponibles ? `${nDisponibles} historias de disponibles` : '',
+        nVendidas ? `${nVendidas} de vendidas` : '',
+        r.creadas ? `${r.creadas} reseñas` : '',
+      ]
         .filter(Boolean)
-        .join(' y ');
+        .join(', ');
       await admin.from('notifications').insert({
         store_id: storeId,
         type: 'oficina_contenido',
@@ -1198,7 +1333,7 @@ async function diaria(storeId: string, conAviso: boolean) {
       });
       await avisar(storeId, '🎬 Historias nuevas', `${partes} por revisar`);
     }
-    return { ok: true, vendidas: nVendidas, resenas: r.creadas, nota: r.nota };
+    return { ok: true, vendidas: nVendidas, disponibles: nDisponibles, resenas: r.creadas, nota: r.nota };
   } catch (e) {
     return { ok: false, error: textoDeError(e) };
   }
