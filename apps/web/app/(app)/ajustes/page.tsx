@@ -46,6 +46,7 @@ export default async function AjustesPage() {
       </header>
 
       <Seccion titulo="Almacén">
+        <Fila href="/ajustes/stock-nuevo" icono="🆕" etiqueta="Stock nuevo (con foto)" />
         <Fila href="/ajustes/vendidas" icono="🛍" etiqueta="Vendidas y separadas (con foto)" />
       </Seccion>
 

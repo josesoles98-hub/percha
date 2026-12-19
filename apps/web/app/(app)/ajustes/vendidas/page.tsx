@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
-import { SalidasGrid } from '@/components/ajustes/SalidasGrid';
+import { PrendasConFotoGrid } from '@/components/ajustes/PrendasConFotoGrid';
 import { listarSalidas } from '@/lib/data/salidas';
 import { getMembresia } from '@/lib/data/tienda-activa';
 import { createClient } from '@/lib/supabase/server';
@@ -82,7 +82,7 @@ export default async function AjustesVendidasPage({
               .join(' y ')}.`}
       </p>
 
-      <SalidasGrid prendas={elegido.salieron} />
+      <PrendasConFotoGrid prendas={elegido.salieron} simbolo={membresia.store.currencySymbol} />
 
       {elegido.volvieron.length > 0 && (
         <section className="mt-6">
@@ -92,7 +92,7 @@ export default async function AjustesVendidasPage({
           <p className="pb-3 text-caption text-muted">
             Se cancelaron o se liberaron. Regrésalas al colgador normal.
           </p>
-          <SalidasGrid prendas={elegido.volvieron} />
+          <PrendasConFotoGrid prendas={elegido.volvieron} simbolo={membresia.store.currencySymbol} />
         </section>
       )}
 

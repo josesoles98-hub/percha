@@ -1,6 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { claveDia } from '@/lib/anuncios';
+import {
+  aPrendaConFoto,
+  COLUMNAS_PRENDA_CON_FOTO,
+  primero,
+  type FilaPrendaConFoto,
+  type PrendaConFoto,
+  type Uno,
+} from './prendas-con-foto';
 
 /**
  * Prendas que salieron del catálogo (se separaron o se vendieron), día por
@@ -12,47 +20,21 @@ import { claveDia } from '@/lib/anuncios';
  * para regresarlas al colgador normal.
  */
 
-export type PrendaSalida = {
-  id: string;
-  code: string;
-  /** Estado de HOY, no el del día en que salió. */
-  estado: 'reserved' | 'sold' | 'available';
-  thumbPath: string | null;
-  marca: string | null;
-  talla: string | null;
-  tipo: string | null;
-  hora: string;
-};
-
 export type DiaDeSalidas = {
   /** 'YYYY-MM-DD' en la hora de la tienda. */
   clave: string;
-  salieron: PrendaSalida[];
-  volvieron: PrendaSalida[];
+  salieron: PrendaConFoto[];
+  volvieron: PrendaConFoto[];
 };
 
 export const DIAS_SALIDAS = 7;
-
-type Uno<T> = T | T[] | null;
-function primero<T>(v: Uno<T>): T | null {
-  return Array.isArray(v) ? (v[0] ?? null) : v;
-}
 
 type Fila = {
   item_id: string;
   from_status: string | null;
   to_status: string | null;
   created_at: string;
-  items: Uno<{
-    id: string;
-    code: string;
-    status: string;
-    deleted_at: string | null;
-    ai_tipo: string | null;
-    brands: Uno<{ name: string }>;
-    sizes: Uno<{ label: string }>;
-    item_photos: { position: number; thumb_path: string | null }[] | null;
-  }>;
+  items: Uno<FilaPrendaConFoto>;
 };
 
 export async function listarSalidas(
@@ -71,9 +53,7 @@ export async function listarSalidas(
 
   const { data } = await supabase
     .from('item_events')
-    .select(
-      'item_id, from_status, to_status, created_at, items!inner(id, code, status, deleted_at, ai_tipo, brands(name), sizes(label), item_photos(position, thumb_path))',
-    )
+    .select(`item_id, from_status, to_status, created_at, items!inner(${COLUMNAS_PRENDA_CON_FOTO})`)
     .eq('store_id', storeId)
     .in('from_status', ['available', 'reserved', 'sold'])
     .in('to_status', ['available', 'reserved', 'sold'])
@@ -104,20 +84,7 @@ export async function listarSalidas(
     (salio ? yaSalio : yaVolvio).add(item.id);
     if (!dia) continue;
 
-    const prenda: PrendaSalida = {
-      id: item.id,
-      code: item.code,
-      estado: item.status as PrendaSalida['estado'],
-      thumbPath:
-        [...(item.item_photos ?? [])]
-          .sort((a, b) => a.position - b.position)
-          .find((f) => f.thumb_path)?.thumb_path ?? null,
-      marca: primero(item.brands)?.name ?? null,
-      talla: primero(item.sizes)?.label ?? null,
-      tipo: item.ai_tipo,
-      hora: fila.created_at,
-    };
-    (salio ? dia.salieron : dia.volvieron).push(prenda);
+    (salio ? dia.salieron : dia.volvieron).push(aPrendaConFoto(item, fila.created_at));
   }
 
   return claves.map((clave) => dias.get(clave)!);
