@@ -882,7 +882,12 @@ function flechaAMano(
   ctx.textBaseline = 'middle';
 
   // La nota, un poco inclinada.
-  const f = flecha.genero === 'f';
+  // Las comunes van fijas (la IA a veces se equivoca con «este/esta»).
+  const f = /^(casaca|polera|camisa|chompa|chaqueta|camiseta|sudadera|chamarra|falda|bermuda)s?$/.test(flecha.prenda)
+    ? true
+    : /^(polo|hoodie|chaleco|short|pantal[oó]n|buzo|jean|cortaviento|blazer|saco|su[eé]ter)s?$/.test(flecha.prenda)
+      ? false
+      : flecha.genero === 'f';
   const lineas = [`${f ? 'esta' : 'este'} ${flecha.prenda}`, `es ${f ? 'la' : 'el'} ${f ? 'tuya' : 'tuyo'}`];
   let tamano = 92;
   ctx.font = `bold ${tamano}px ${A_MANO}`;
