@@ -41,6 +41,8 @@ interface DatosPublicacion {
   link?: string | null;
   /** Disponible: texto listo para el estado de WhatsApp (con el link). */
   texto_whatsapp?: string;
+  /** Disponible: dónde está la prenda en la foto (0–1000) para la flecha a mano. */
+  flecha?: { x: number; y: number; prenda: string; genero: 'm' | 'f' } | null;
   cita?: string;
   ciudad?: string;
   foto?: string | null;
@@ -816,7 +818,14 @@ function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y
   const escala = Math.max(w / img.width, h / img.height);
   const sw = w / escala;
   const sh = h / escala;
-  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2.6, sw, sh, x, y, w, h);
+  const sx = (img.width - sw) / 2;
+  const sy = (img.height - sh) / 2.6;
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  /** Lleva un punto de la foto original (0–1000) al lienzo. */
+  const ubicar = (u: number, v: number) => ({
+    x: x + ((u / 1000) * img.width - sx) * escala,
+    y: y + ((v / 1000) * img.height - sy) * escala,
+  });
   try {
     const datos = ctx.getImageData(x, y, w, h);
     const p = datos.data;
@@ -837,6 +846,84 @@ function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y
   } catch {
     /* si el navegador no deja leer la foto, queda sin tratamiento */
   }
+  return ubicar;
+}
+
+const A_MANO = '"Bradley Hand", "Segoe Print", "Comic Sans MS", cursive';
+
+/**
+ * Flecha blanca dibujada «a mano» (tipo Pinterest) que señala la prenda, con
+ * una nota escrita al lado: «esta casaca / es la tuya». Va entre la etiqueta
+ * de arriba y el logo, en el lado de la foto donde hay más espacio.
+ */
+function flechaAMano(
+  ctx: CanvasRenderingContext2D,
+  punto: { x: number; y: number },
+  flecha: NonNullable<DatosPublicacion['flecha']>,
+  W: number,
+) {
+  // Un azar fijo por prenda: la misma historia sale igual cada vez que se dibuja.
+  let semilla = Math.round(flecha.x * 7 + flecha.y * 13) || 1;
+  const azar = () => {
+    semilla = (semilla * 16807) % 2147483647;
+    return semilla / 2147483647 - 0.5;
+  };
+  const objetivo = { x: Math.min(W - 150, Math.max(150, punto.x)), y: Math.min(1020, Math.max(420, punto.y)) };
+  const derecha = objetivo.x < W / 2; // la nota va al lado contrario de la prenda
+  const lado = derecha ? 1 : -1;
+  const centroNota = { x: derecha ? W - 250 : 250, y: Math.max(330, objetivo.y - 300) };
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // La nota, un poco inclinada.
+  const f = flecha.genero === 'f';
+  const lineas = [`${f ? 'esta' : 'este'} ${flecha.prenda}`, `es ${f ? 'la' : 'el'} ${f ? 'tuya' : 'tuyo'}`];
+  let tamano = 92;
+  ctx.font = `bold ${tamano}px ${A_MANO}`;
+  const ancho = Math.max(...lineas.map((l) => ctx.measureText(l).width));
+  if (ancho > 440) tamano = Math.floor((tamano * 440) / ancho);
+  ctx.font = `bold ${tamano}px ${A_MANO}`;
+  ctx.translate(centroNota.x, centroNota.y);
+  ctx.rotate(-0.06 * lado);
+  lineas.forEach((l, i) => ctx.fillText(l, i * 18 * lado, i * tamano * 1.05));
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  // La flecha: curva desde debajo de la nota hasta el borde de la prenda.
+  const inicio = { x: centroNota.x - lado * 40, y: centroNota.y + tamano * 1.05 + 70 };
+  const punta = { x: objetivo.x + lado * 95, y: objetivo.y };
+  const c1 = { x: inicio.x + lado * 30, y: inicio.y + (punta.y - inicio.y) * 0.75 + 40 };
+  const c2 = { x: punta.x + lado * 150, y: punta.y + 60 };
+  const puntos: { x: number; y: number }[] = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60;
+    const u = 1 - t;
+    puntos.push({
+      x: u ** 3 * inicio.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t ** 3 * punta.x + azar() * 2.4,
+      y: u ** 3 * inicio.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t ** 3 * punta.y + azar() * 2.4,
+    });
+  }
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  puntos.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.stroke();
+  const fin = puntos[puntos.length - 1]!;
+  const antes = puntos[puntos.length - 7]!;
+  const angulo = Math.atan2(fin.y - antes.y, fin.x - antes.x);
+  for (const giro of [2.55, -2.55]) {
+    ctx.beginPath();
+    ctx.moveTo(fin.x, fin.y);
+    ctx.lineTo(fin.x + 58 * Math.cos(angulo + giro), fin.y + 58 * Math.sin(angulo + giro));
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function partirTexto(ctx: CanvasRenderingContext2D, texto: string, ancho: number) {
@@ -1000,7 +1087,7 @@ async function dibujarDiapositiva(
   const texto = sinEmojis(diap.texto);
 
   if (tipo === 'historia' && img) {
-    foto(ctx, img, 0, 0, W, H);
+    const ubicar = foto(ctx, img, 0, 0, W, H);
     // Velo suave abajo para leer el texto, sin oscurecer la prenda.
     const velo = ctx.createLinearGradient(0, H * 0.5, 0, H);
     velo.addColorStop(0, 'rgba(22,20,17,0)');
@@ -1021,6 +1108,7 @@ async function dibujarDiapositiva(
       ctx.lineWidth = 2;
       ctx.strokeRect(W / 2 - 210, 160, 420, 90);
       espaciado(ctx, 'Disponible', W / 2, 186, { tamano: 36, color: '#FFFFFF', alinear: 'center', espacio: 16, peso: 400 });
+      if (datos.flecha) flechaAMano(ctx, ubicar(datos.flecha.x, datos.flecha.y), datos.flecha, W);
       await ponerLogo(ctx, prenda?.marca ?? null, 90, 1090);
       escribir(ctx, texto, 90, 1250, W - 180, 110, { tamano: 76, italica: true, color: '#FFFFFF' });
       if (prenda) {

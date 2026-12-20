@@ -958,6 +958,85 @@ function numeroCorto(code: string) {
   return String(Number(code.replace(/\D/g, '')));
 }
 
+// La flecha «a mano» de las historias DISPONIBLE: la IA mira la foto y dice
+// dónde está la prenda que se vende (no el jean ni la cartera del modelo).
+const MODELO_VISTA = 'claude-haiku-5-5';
+const ESQUEMA_FLECHA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['se_ve', 'x', 'y', 'prenda', 'genero'],
+  properties: {
+    se_ve: { type: 'boolean' },
+    x: { type: 'integer' },
+    y: { type: 'integer' },
+    prenda: { type: 'string' },
+    genero: { type: 'string', enum: ['m', 'f'] },
+  },
+};
+interface Flecha {
+  /** Punto sobre la prenda, de 0 a 1000 respecto a la foto original. */
+  x: number;
+  y: number;
+  /** «casaca», «polo», «hoodie»… y si va con «este» o «esta». */
+  prenda: string;
+  genero: 'm' | 'f';
+}
+
+async function ubicarPrenda(urlFoto: string, marca: string | null): Promise<Flecha | null> {
+  try {
+    const r = await anthropic.messages.create({
+      model: MODELO_VISTA,
+      max_tokens: 300,
+      system:
+        'Ayudas a una tienda de ropa vintage de Perú. En la foto un modelo lleva puesta la prenda que se vende (casi siempre la de arriba: casaca, polera, polo, camisa, chompa, hoodie, chaleco; a veces un short o pantalón). Ubica ESA prenda, no los accesorios ni lo que no es de la marca.',
+      output_config: { format: { type: 'json_schema', schema: ESQUEMA_FLECHA } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'url', url: urlFoto } },
+            {
+              type: 'text',
+              text: `La prenda que se vende es de la marca ${marca ?? 'desconocida'}. Devuelve un punto en el centro del pecho de esa prenda (o en el centro de la prenda si no es de arriba): x de 0 (borde izquierdo) a 1000 (borde derecho) e y de 0 (arriba) a 1000 (abajo) de la foto. En «prenda» pon una sola palabra en español de Perú, en minúscula (casaca, polera, polo, camisa, chompa, hoodie, chaleco, short, pantalón), y en «genero» si va con «este» (m) o «esta» (f). Si no se ve una prenda puesta, se_ve = false.`,
+            },
+          ],
+        },
+      ],
+    });
+    const bloque = r.content.find((b) => b.type === 'text');
+    if (!bloque || bloque.type !== 'text') return null;
+    const v = JSON.parse(bloque.text) as Flecha & { se_ve: boolean };
+    if (!v.se_ve) return null;
+    const dentro = (n: number) => Math.min(1000, Math.max(0, Math.round(n)));
+    const prenda = v.prenda.trim().toLowerCase().split(/\s+/)[0] ?? '';
+    if (!prenda || prenda.length > 14) return null;
+    return { x: dentro(v.x), y: dentro(v.y), prenda, genero: v.genero === 'f' ? 'f' : 'm' };
+  } catch {
+    return null;
+  }
+}
+
+/** Pone la flecha a las historias DISPONIBLE por revisar que salieron sin ella. */
+async function completarFlechas(storeId: string) {
+  const { data: piezas } = await admin
+    .from('piezas_contenido')
+    .select('id, datos, prendas')
+    .eq('store_id', storeId)
+    .eq('estado', 'borrador')
+    .like('origen_id', 'disponible:%');
+  let puestas = 0;
+  for (const p of piezas ?? []) {
+    const datos = (p.datos ?? {}) as Record<string, unknown>;
+    const prenda = ((p.prendas ?? []) as Prenda[])[0];
+    if (datos.flecha || !prenda?.foto) continue;
+    const flecha = await ubicarPrenda(prenda.foto, prenda.marca);
+    if (!flecha) continue;
+    await admin.from('piezas_contenido').update({ datos: { ...datos, flecha } }).eq('id', p.id);
+    puestas++;
+  }
+  return { ok: true, flechas: puestas };
+}
+
 async function disponibles(storeId: string, cuantas: number) {
   if (cuantas <= 0) return 0;
   const { data: tienda } = await admin.from('stores').select('catalog_slug').eq('id', storeId).maybeSingle();
@@ -1018,6 +1097,13 @@ async function disponibles(storeId: string, cuantas: number) {
     .createSignedUrls(conFoto.map((i) => fotoDe.get(i.id as string)!.storage_path), 30 * 86400);
   const urlDe = new Map((firmadas.data ?? []).map((x) => [x.path, x.signedUrl]));
 
+  const flechas = await Promise.all(
+    conFoto.map((i) => {
+      const url = urlDe.get(fotoDe.get(i.id as string)!.storage_path);
+      return url ? ubicarPrenda(url, (datosDe.get(i.id as string)?.brand_name as string | null) ?? null) : null;
+    }),
+  );
+
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
   const filas = conFoto.map((i, n) => {
     const v = datosDe.get(i.id as string);
@@ -1048,6 +1134,7 @@ async function disponibles(storeId: string, cuantas: number) {
         sello: 'disponible',
         diapositivas: [{ texto: FRASES_DISPONIBLE[(Number(num) + n) % FRASES_DISPONIBLE.length]!, prenda: i.code }],
         numero: num,
+        flecha: flechas[n],
         link,
         caption_instagram: `Disponible ✨ ${detalle}\n\nEscríbenos «quiero ${num}» por WhatsApp o responde esta historia.`,
         texto_whatsapp: `✨ Disponible: ${detalle}\nPídela aquí 👉 ${link ?? `escríbenos «quiero ${num}»`}`,
@@ -1600,9 +1687,11 @@ Deno.serve(async (req) => {
       resultados.push(
         peticion.tipo === 'diaria'
           ? await diaria(aj.store_id, true)
-          : peticion.tipo === 'explorar'
-            ? await explorar(aj).catch((e) => ({ ok: false, error: textoDeError(e) }))
-            : await tanda(aj, true),
+          : peticion.tipo === 'flechas'
+            ? await completarFlechas(aj.store_id)
+            : peticion.tipo === 'explorar'
+              ? await explorar(aj).catch((e) => ({ ok: false, error: textoDeError(e) }))
+              : await tanda(aj, true),
       );
     }
     return responder({ resultados });
