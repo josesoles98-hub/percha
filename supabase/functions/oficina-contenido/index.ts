@@ -986,7 +986,7 @@ async function ubicarPrenda(urlFoto: string, marca: string | null): Promise<Flec
   try {
     const r = await anthropic.messages.create({
       model: MODELO_VISTA,
-      max_tokens: 300,
+      max_tokens: 2000,
       system:
         'Ayudas a una tienda de ropa vintage de Perú. En la foto un modelo lleva puesta la prenda que se vende (casi siempre la de arriba: casaca, polera, polo, camisa, chompa, hoodie, chaleco; a veces un short o pantalón). Ubica ESA prenda, no los accesorios ni lo que no es de la marca.',
       output_config: { format: { type: 'json_schema', schema: ESQUEMA_FLECHA } },
@@ -1004,17 +1004,23 @@ async function ubicarPrenda(urlFoto: string, marca: string | null): Promise<Flec
       ],
     });
     const bloque = r.content.find((b) => b.type === 'text');
-    if (!bloque || bloque.type !== 'text') return null;
+    if (!bloque || bloque.type !== 'text') {
+      ultimoErrorFlecha = `sin texto (${r.stop_reason})`;
+      return null;
+    }
     const v = JSON.parse(bloque.text) as Flecha & { se_ve: boolean };
     if (!v.se_ve) return null;
     const dentro = (n: number) => Math.min(1000, Math.max(0, Math.round(n)));
     const prenda = v.prenda.trim().toLowerCase().split(/\s+/)[0] ?? '';
     if (!prenda || prenda.length > 14) return null;
     return { x: dentro(v.x), y: dentro(v.y), prenda, genero: v.genero === 'f' ? 'f' : 'm' };
-  } catch {
+  } catch (e) {
+    console.error('ubicarPrenda', textoDeError(e));
+    ultimoErrorFlecha = textoDeError(e);
     return null;
   }
 }
+let ultimoErrorFlecha = '';
 
 /** Pone la flecha a las historias DISPONIBLE por revisar que salieron sin ella. */
 async function completarFlechas(storeId: string) {
@@ -1034,7 +1040,7 @@ async function completarFlechas(storeId: string) {
     await admin.from('piezas_contenido').update({ datos: { ...datos, flecha } }).eq('id', p.id);
     puestas++;
   }
-  return { ok: true, flechas: puestas };
+  return { ok: true, flechas: puestas, ...(ultimoErrorFlecha ? { error: ultimoErrorFlecha } : {}) };
 }
 
 async function disponibles(storeId: string, cuantas: number) {
