@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 
 import { getMembresia } from '@/lib/data/tienda-activa';
 import { createClient } from '@/lib/supabase/server';
+import { temaDeTienda } from '@/lib/temas';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,9 @@ export default async function MasPage() {
         <Fila href="/gorras" icono="🧢" etiqueta="Gorras (poner precio)" />
         <Fila href="/gorras/premio" icono="🎁" etiqueta="Premio del registro (gorras)" />
         <Fila href="/publicar" icono="📣" etiqueta="Publicar" />
+        {membresia.role === 'owner' && temaDeTienda(membresia.storeId) === 'visera' && (
+          <Fila href="/canal" icono="📢" etiqueta="Canal de WhatsApp (aprobar posts)" />
+        )}
         <Fila href="/ajustes" icono="⚙" etiqueta="Ajustes" />
       </div>
 
