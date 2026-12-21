@@ -34,8 +34,14 @@ interface DatosPublicacion {
   diapositivas: { texto: string; prenda: string }[];
   caption_instagram: string;
   hashtags: string[];
-  /** Historias automáticas: «vendida», «disponible» (prenda a la venta) o «resena» (cliente contento). */
-  sello?: 'vendida' | 'disponible' | 'resena';
+  /**
+   * Historias automáticas: «vendida», «disponible» (prenda a la venta), «resena»
+   * (cliente contento) o «interaccion» (para que respondan o entren al grupo).
+   */
+  sello?: 'vendida' | 'disponible' | 'resena' | 'interaccion';
+  /** Interacción: cuál de los cinco modelos y dónde está cada prenda en su foto (0–1000). */
+  modelo?: 'cual' | 'precio' | 'talla' | 'comprar' | 'grupo';
+  puntos?: Record<string, { x: number; y: number }>;
   /** Disponible: número corto (1050) y link a la página de la prenda con el botón «La quiero». */
   numero?: string;
   link?: string | null;
@@ -814,7 +820,7 @@ function sinEmojis(texto: string) {
  * menos saturación, contraste suave, un toque cálido y grano fino. Se hace
  * píxel por píxel porque el filtro del canvas no funciona en todos los iPhone.
  */
-function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) {
+function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement | HTMLCanvasElement, x: number, y: number, w: number, h: number) {
   const escala = Math.max(w / img.width, h / img.height);
   const sw = w / escala;
   const sh = h / escala;
@@ -1075,15 +1081,142 @@ async function dibujarResena(d: DatosPublicacion, firma: string) {
   return lienzo.toDataURL('image/jpeg', 0.92);
 }
 
+/** Recorta la foto a la proporción pedida, centrada en la prenda (punto 0–1000). */
+function recortar(img: HTMLImageElement, punto: { x: number; y: number } | undefined, r: number, parte = 1) {
+  let w = Math.min(img.width, img.height * r) * parte;
+  let h = w / r;
+  if (h > img.height) {
+    h = img.height;
+    w = h * r;
+  }
+  const px = ((punto?.x ?? 500) / 1000) * img.width;
+  const py = ((punto?.y ?? 550) / 1000) * img.height;
+  const lienzo = document.createElement('canvas');
+  lienzo.width = Math.round(w);
+  lienzo.height = Math.round(h);
+  const sx = Math.max(0, Math.min(img.width - w, px - w / 2));
+  // La prenda queda un poco abajo del centro para que entre la cara.
+  const sy = Math.max(0, Math.min(img.height - h, py - h * 0.62));
+  lienzo.getContext('2d')!.drawImage(img, sx, sy, w, h, 0, 0, w, h);
+  return lienzo;
+}
+
+/** Los cinco modelos que buscan respuesta o entrada al grupo (aprobados por el dueño el 21/12). */
+async function dibujarInteraccion(d: DatosPublicacion, prendas: PrendaPieza[], firma: string) {
+  const W = 1080;
+  const H = 1920;
+  const { lienzo, ctx } = nuevoLienzo(H);
+  const titulo = sinEmojis(d.diapositivas[0]?.texto ?? '');
+  const imagenes = await Promise.all(prendas.map((p) => cargarImagen([p.foto, p.foto_mediana])));
+  const poner = (n: number, x: number, y: number, w: number, h: number, parte = 1) => {
+    const img = imagenes[n];
+    if (img) foto(ctx, recortar(img, d.puntos?.[prendas[n]!.code], w / h, parte), x, y, w, h);
+  };
+  const papel = { color: COLORES.tinta, italica: true, alinear: 'center' as const };
+  const cabecera = (color: string) => espaciado(ctx, MARCA, W / 2, 110, { tamano: 22, color, alinear: 'center' });
+  const recuadro = (arriba: string, abajo: string) => {
+    ctx.fillStyle = COLORES.crema;
+    ctx.fillRect(90, 1470, W - 180, 150);
+    espaciado(ctx, arriba, W / 2, 1497, { tamano: 20, color: COLORES.gris, alinear: 'center' });
+    escribir(ctx, abajo, 110, 1535, W - 220, 70, { tamano: 54, ...papel });
+  };
+  const pie = (color: string, y = 1725) => {
+    if (firma) espaciado(ctx, firma, W / 2, y, { tamano: 20, color, alinear: 'center' });
+  };
+
+  if (d.modelo === 'cual') {
+    cabecera(COLORES.gris);
+    escribir(ctx, titulo, 90, 165, W - 180, 130, { tamano: 100, ...papel });
+    prendas.slice(0, 2).forEach((p, n) => {
+      const y = 330 + n * 650;
+      poner(n, 60, y, 960, 620);
+      ctx.fillStyle = COLORES.crema;
+      ctx.fillRect(60, y, 130, 130);
+      escribir(ctx, String(n + 1), 60, y + 18, 130, 105, { tamano: 88, ...papel });
+      ctx.fillStyle = COLORES.papel;
+      ctx.fillRect(60, y + 540, 960, 80);
+      espaciado(ctx, datosPrenda(p), 90, y + 568, { tamano: 24, color: COLORES.tinta, espacio: 5 });
+      escribir(ctx, `S/ ${p.precio}`, 90, y + 552, 900, 60, { tamano: 46, color: COLORES.tinta, alinear: 'right' });
+    });
+    escribir(ctx, 'Responde esta historia con 1 o 2', 90, 1635, W - 180, 70, { tamano: 54, ...papel });
+    pie(COLORES.gris);
+  } else if (d.modelo === 'talla') {
+    cabecera(COLORES.gris);
+    escribir(ctx, titulo, 90, 160, W - 180, 130, { tamano: 104, ...papel });
+    prendas.slice(0, 4).forEach((p, n) => {
+      const x = 60 + (n % 2) * 490;
+      const y = 320 + Math.floor(n / 2) * 640;
+      poner(n, x, y, 470, 500, 0.82);
+      escribir(ctx, (p.marca ?? '').toUpperCase(), x, y + 518, 470, 28, {
+        tamano: 24,
+        peso: 500,
+        familia: SANS,
+        color: COLORES.tinta,
+      });
+      escribir(ctx, `S/ ${p.precio}`, x, y + 550, 470, 50, { tamano: 42, color: COLORES.tinta });
+      escribir(ctx, `nº ${Number(p.code.replace(/\D/g, ''))}`, x, y + 554, 470, 50, {
+        tamano: 34,
+        italica: true,
+        color: COLORES.gris,
+        alinear: 'right',
+      });
+    });
+    escribir(ctx, 'Escribe «quiero» y el número', 90, 1630, W - 180, 70, { tamano: 54, ...papel });
+    pie(COLORES.gris);
+  } else if (d.modelo === 'comprar') {
+    cabecera(COLORES.gris);
+    escribir(ctx, titulo, 90, 220, W - 180, 130, { tamano: 92, ...papel });
+    const pasos = [
+      ['Mándanos la captura', 'de la prenda que te gustó'],
+      ['Sepárala con S/ 10', 'y queda reservada para ti'],
+      ['Completa el pago', 'tienes hasta 5 días'],
+      ['Recíbela por Shalom', 'enviamos a todo el Perú'],
+    ] as const;
+    pasos.forEach(([a, b], n) => {
+      const y = 430 + n * 275;
+      linea(ctx, 120, y, W - 120);
+      escribir(ctx, String(n + 1), 120, y + 45, 150, 190, { tamano: 150, italica: true, color: COLORES.linea });
+      escribir(ctx, a, 300, y + 62, 680, 80, { tamano: 62, color: COLORES.tinta });
+      escribir(ctx, b, 300, y + 145, 680, 60, { tamano: 40, italica: true, color: COLORES.gris });
+    });
+    linea(ctx, 120, 1530, W - 120);
+    escribir(ctx, 'WhatsApp 977 815 875', 90, 1590, W - 180, 80, { tamano: 58, ...papel });
+    espaciado(ctx, 'Link en la bio', W / 2, 1690, { tamano: 22, color: COLORES.gris, alinear: 'center' });
+  } else {
+    // «precio» y «grupo»: foto completa con el texto abajo.
+    poner(0, 0, 0, W, H);
+    const velo = ctx.createLinearGradient(0, H * 0.42, 0, H);
+    velo.addColorStop(0, 'rgba(22,20,17,0)');
+    velo.addColorStop(1, 'rgba(22,20,17,0.75)');
+    ctx.fillStyle = velo;
+    ctx.fillRect(0, H * 0.42, W, H * 0.58);
+    cabecera('rgba(255,255,255,0.92)');
+    if (d.modelo === 'precio') {
+      const p = prendas[0];
+      await ponerLogo(ctx, p?.marca ?? null, 90, 1080);
+      escribir(ctx, titulo, 90, 1245, W - 180, 120, { tamano: 88, italica: true, color: '#FFFFFF' });
+      if (p) espaciado(ctx, datosPrenda(p), 90, 1385, { tamano: 26, color: '#FFFFFF' });
+      recuadro('Adivina el precio', 'responde con tu número: S/ ___');
+    } else {
+      escribir(ctx, titulo, 90, 1130, W - 180, 270, { tamano: 100, italica: true, color: '#FFFFFF' });
+      recuadro('Entrar es gratis', 'toca el link de nuestra bio');
+    }
+    pie('#FFFFFF', 1700);
+  }
+  return lienzo.toDataURL('image/jpeg', 0.92);
+}
+
 async function dibujarDiapositiva(
   tipo: PiezaVista['tipo'],
   diap: { texto: string; prenda: string },
   prenda: PrendaPieza | undefined,
   usuario: string,
   datos?: DatosPublicacion,
+  prendas: PrendaPieza[] = [],
 ): Promise<string> {
   const firma = usuario ? `@${usuario.replace(/^@/, '')}` : '';
   if (datos?.sello === 'resena') return dibujarResena(datos, firma);
+  if (datos?.sello === 'interaccion') return dibujarInteraccion(datos, prendas, firma);
 
   const W = 1080;
   const H = tipo === 'historia' ? 1920 : 1350;
@@ -1220,7 +1353,7 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
   useEffect(() => {
     let vivo = true;
     void Promise.all(
-      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d)),
+      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d, p.prendas)),
     ).then((urls) => {
       IMAGENES.set(p.id, urls);
       if (vivo) setImagenes(urls);
@@ -1228,7 +1361,7 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
     return () => {
       vivo = false;
     };
-  }, [d, p.id, p.tipo, porCodigo, firma]);
+  }, [d, p.id, p.tipo, p.prendas, porCodigo, firma]);
 
   async function guardar() {
     const nombre = p.titulo.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);

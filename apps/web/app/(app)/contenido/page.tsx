@@ -32,7 +32,7 @@ export default async function ContenidoPage() {
       .eq('store_id', membresia.storeId)
       .neq('estado', 'descartada')
       .order('created_at', { ascending: false })
-      .limit(60),
+      .limit(120),
     supabase
       .from('tandas_contenido')
       .select('id, resumen, notas, error, created_at, datos')
