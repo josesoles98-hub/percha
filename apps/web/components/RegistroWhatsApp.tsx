@@ -111,6 +111,7 @@ export function RegistroWhatsApp({
   const [conf, setConf] = useState(ajustes);
   const [progreso, setProgreso] = useState<{ total: number; listas: number } | null>(null);
   const [eligiendo, setEligiendo] = useState<string | null>(null);
+  const fallidas = filas.filter((f) => f.accion === 'error' && !!f.foto && !f.sePuedeDeshacer);
 
   async function subir(archivos: File[]) {
     if (!archivos.length) return;
@@ -156,6 +157,27 @@ export function RegistroWhatsApp({
       return;
     }
     vibrar();
+    router.refresh();
+  }
+
+  async function reintentar(lista: FilaRegistro[]) {
+    if (!lista.length) return;
+    const supabase = createClient();
+    setProgreso({ total: lista.length, listas: 0 });
+    let fallidas = 0;
+    const cola = [...lista];
+    async function trabajador() {
+      for (let f = cola.shift(); f; f = cola.shift()) {
+        const { data, error } = await supabase.functions.invoke('registro-whatsapp', { body: { reintentar: { filaId: f.id } } });
+        if (error || data?.error || data?.accion === 'error') fallidas++;
+        setProgreso((p) => (p ? { ...p, listas: p.listas + 1 } : p));
+        router.refresh();
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(A_LA_VEZ, lista.length) }, trabajador));
+    setProgreso(null);
+    vibrar();
+    mostrar(fallidas ? `${fallidas} siguen sin poder leerse.` : 'Listo ✅');
     router.refresh();
   }
 
@@ -218,6 +240,16 @@ export function RegistroWhatsApp({
 
       <section className="mt-6">
         <h2 className="text-label font-semibold">Últimas fotos</h2>
+        {fallidas.length > 1 && (
+          <button
+            type="button"
+            disabled={!!progreso}
+            onClick={() => void reintentar(fallidas)}
+            className="tap mt-2 w-full rounded-[--radius-control] border border-line bg-surface px-3 py-2 text-label disabled:opacity-50"
+          >
+            🔄 Reintentar las {fallidas.length} que fallaron
+          </button>
+        )}
         {filas.length === 0 && <p className="mt-2 text-caption text-muted">Todavía no subiste ninguna foto.</p>}
         <ul className="mt-2 space-y-3">
           {filas.map((f) => {
@@ -261,6 +293,16 @@ export function RegistroWhatsApp({
                       {f.autor ? `${f.autor} · ` : ''}
                       {cuando(f.enviadoAt)}
                     </p>
+                    {f.accion === 'error' && !!f.foto && !f.sePuedeDeshacer && (
+                      <button
+                        type="button"
+                        disabled={!!progreso}
+                        onClick={() => void reintentar([f])}
+                        className="tap mt-2 rounded-[--radius-control] border border-line px-3 py-1.5 text-caption disabled:opacity-50"
+                      >
+                        🔄 Reintentar
+                      </button>
+                    )}
                     {f.sePuedeDeshacer && !deshecha && (
                       <button
                         type="button"

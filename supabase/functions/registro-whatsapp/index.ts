@@ -75,6 +75,7 @@ interface Lectura {
   precio_soles: number;
   prenda: string;
   marca: string;
+  hora: string;
 }
 
 interface Prenda {
@@ -189,7 +190,7 @@ async function responder(aj: Ajustes, chatId: string | null, citado: string | nu
 const ESQUEMA_LECTURA = {
   type: 'object',
   additionalProperties: false,
-  required: ['estado', 'talla', 'precio_soles', 'prenda', 'marca'],
+  required: ['estado', 'talla', 'precio_soles', 'prenda', 'marca', 'hora'],
   properties: {
     estado: {
       type: 'string',
@@ -200,7 +201,11 @@ const ESQUEMA_LECTURA = {
     talla: { type: 'string', description: 'Talla escrita en la foto (S, M, L, XL, 32, 38…). Vacío si no hay.' },
     precio_soles: { type: 'number', description: 'Precio escrito en la foto, en soles (S/53 → 53). 0 si no hay.' },
     prenda: { type: 'string', description: 'Qué prenda es, corto: tipo, marca y color (ej. "polar Tommy Hilfiger beige").' },
-    marca: { type: 'string', description: 'Marca de la prenda si se ve (logo o etiqueta). Vacío si no.' },
+    marca: { type: 'string', description: 'Marca de la prenda si se ve (logo, etiqueta o el texto). Vacío si no.' },
+    hora: {
+      type: 'string',
+      description: 'Si es una captura de WhatsApp: la hora del mensaje con la talla y el precio, en 24 h "HH:MM" (3:42 p. m. → "15:42"). Vacío si no se ve.',
+    },
   },
 } as const;
 
@@ -217,7 +222,7 @@ async function leerFoto(modelo: string, foto: Imagen): Promise<Lectura> {
           {
             type: 'text',
             text:
-              'Foto del registro interno de una tienda de ropa americana usada. Encima de la foto de la prenda pegan un sticker que dice SEPARADO (o RESERVADO) o VENDIDO (o AGOTADO), y más abajo escriben la talla y el precio en que se vendió o separó (ej. "M S/53"). Lee esos datos. Si hay varios precios, usa el que va junto a la talla.',
+              'Foto del registro interno de una tienda de ropa americana usada. Puede ser (a) la foto de la prenda con un sticker encima y abajo la talla y el precio (ej. "M S/53"), o (b) una captura del chat de WhatsApp: dos fotos de la prenda, un sticker al costado (cartel naranja que dice RESERVADO, SEPARADO, VENDIDO o AGOTADO) y debajo un mensaje con marca, "Talla: M" y "Precio: S/131". Lee el sticker, la talla, el precio y la marca. Si hay varios precios, usa el que va junto a la talla.',
           },
         ],
       },
@@ -232,6 +237,7 @@ async function leerFoto(modelo: string, foto: Imagen): Promise<Lectura> {
     precio_soles: Number(l.precio_soles) > 0 ? Number(l.precio_soles) : 0,
     prenda: (l.prenda ?? '').trim(),
     marca: (l.marca ?? '').trim(),
+    hora: /^\d{1,2}:\d{2}$/.test((l.hora ?? '').trim()) ? l.hora.trim() : '',
   };
 }
 
@@ -367,6 +373,7 @@ interface Fila {
   chat_id: string | null;
   mensaje_id: string;
   enviado_at: string;
+  foto_path: string | null;
   estado_leido: Lectura['estado'] | null;
   precio_cents: number | null;
   item_id: string | null;
@@ -480,6 +487,16 @@ function bastaParaMarcar(
   return tallaCuadra || huellaCuadra;
 }
 
+/** "15:42" de la captura → hoy a esa hora en Lima (o ayer, si todavía no llega esa hora). */
+function horaDeLaCaptura(hora: string): string | null {
+  const m = hora.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+  const hoyLima = new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
+  let t = new Date(`${hoyLima}T${m[1].padStart(2, '0')}:${m[2]}:00-05:00`);
+  if (t.getTime() > Date.now() + 5 * 60_000) t = new Date(t.getTime() - 86_400_000);
+  return t.toISOString();
+}
+
 /**
  * Lee una foto ya guardada en `ruta` y marca la prenda (o deja la duda).
  * `citado` es el mensaje del grupo al que se responde (null si se subió
@@ -504,6 +521,11 @@ async function procesar(aj: Ajustes, fila: Fila, bytes: Uint8Array, tipo: Imagen
       .eq('id', fila.id);
     fila.estado_leido = lectura.estado;
     fila.precio_cents = precioCents;
+    const horaCaptura = !fila.chat_id ? horaDeLaCaptura(lectura.hora) : null;
+    if (horaCaptura) {
+      fila.enviado_at = horaCaptura;
+      await supabase.from('registro_whatsapp').update({ enviado_at: horaCaptura }).eq('id', fila.id);
+    }
 
     if (lectura.estado === 'ninguno') {
       // Una foto sin sticker (o una captura cualquiera): no se responde.
@@ -754,6 +776,35 @@ async function confirmarDesdeLaApp(req: Request, cuerpo: { filaId?: string; code
   return Response.json(final, { headers: CORS });
 }
 
+/** Desde el ícono: volver a leer una foto que falló (la foto ya está guardada). */
+async function reintentarDesdeLaApp(req: Request, cuerpo: { filaId?: string }) {
+  const { data: existe } = await supabase.from('registro_whatsapp').select('*').eq('id', String(cuerpo.filaId ?? '')).maybeSingle();
+  const fila = existe as Fila | null;
+  if (!fila) return Response.json({ error: 'No existe' }, { status: 404, headers: CORS });
+  if (!(await personaDe(req, fila.store_id))) return Response.json({ error: 'No autorizado' }, { status: 401, headers: CORS });
+  if (fila.accion !== 'error' || !fila.foto_path || fila.despues_status) {
+    return Response.json({ error: 'Esta foto no se puede reintentar' }, { status: 409, headers: CORS });
+  }
+  // Solo una a la vez: si otro toque ya la tomó, no se lee dos veces.
+  const { data: tomada } = await supabase
+    .from('registro_whatsapp')
+    .update({ accion: 'procesando', detalle: null })
+    .eq('id', fila.id)
+    .eq('accion', 'error')
+    .select('id');
+  if (!tomada?.length) return Response.json({ error: 'Ya se está leyendo' }, { status: 409, headers: CORS });
+
+  const { data: archivo } = await supabase.storage.from(FOTOS).download(fila.foto_path);
+  if (!archivo) {
+    await supabase.from('registro_whatsapp').update({ accion: 'error', detalle: 'No encontré la foto guardada' }).eq('id', fila.id);
+  } else {
+    const tipo = tipoDeImagen(archivo.type) ?? 'image/jpeg';
+    await procesar(await ajustesDe(fila.store_id), fila, new Uint8Array(await archivo.arrayBuffer()), tipo, fila.foto_path, null);
+  }
+  const { data: final } = await supabase.from('registro_whatsapp').select(COLUMNAS_RESULTADO).eq('id', fila.id).single();
+  return Response.json(final, { headers: CORS });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return new Response('ok');
@@ -764,6 +815,7 @@ Deno.serve(async (req) => {
     const desdeApp = await req.json().catch(() => null);
     if (desdeApp?.subida) return await subidaDesdeLaApp(req, desdeApp.subida);
     if (desdeApp?.confirmar) return await confirmarDesdeLaApp(req, desdeApp.confirmar);
+    if (desdeApp?.reintentar) return await reintentarDesdeLaApp(req, desdeApp.reintentar);
     return new Response('No autorizado', { status: 401, headers: CORS });
   }
 

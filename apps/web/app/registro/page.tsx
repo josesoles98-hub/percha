@@ -124,7 +124,7 @@ export default async function RegistroPage() {
             </Link>
           </header>
           <p className="text-label text-muted">
-            Sube las fotos con sticker <b>SEPARADO</b> o <b>VENDIDO</b> (con la talla y el precio). Percha encuentra la
+            Sube las fotos o capturas con sticker <b>RESERVADO</b> o <b>AGOTADO</b> (con la talla y el precio). Percha encuentra la
             prenda y la marca sola. Si duda, no toca nada y te pregunta.
           </p>
           <RegistroWhatsApp storeId={storeId} ajustes={ajustes} filas={lista} />
