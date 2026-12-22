@@ -55,6 +55,8 @@ interface Resultado {
 }
 
 const LOTE = 60;
+/** Notas rápidas para la IA (21/12); se pueden combinar y editar a mano. */
+const NOTAS_RAPIDAS = ['Short no tan corto', 'Más suelto', 'Por fuera del pantalón', 'Con el cierre cerrado'];
 const SIN_MODELO = 'ai_tipo.is.null,ai_tipo.not.in.(accesorio,zapatilla)';
 const MAX_MODELOS = 8;
 const claveModelos = (storeId: string) => `percha-modelos-ia:${storeId}`;
@@ -170,6 +172,8 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
   const [ahora, setAhora] = useState(0);
   const segundos = Math.max(0, Math.round((ahora - inicioGeneracion) / 1000));
   const [guardando, setGuardando] = useState(false);
+  // Nota para la IA de ESTA prenda (ej. «short no tan corto»); se borra al pasar a otra.
+  const [nota, setNota] = useState('');
   const generacionRef = useRef(0);
 
   const abrir = useCallback((prenda: Prenda | null) => {
@@ -178,6 +182,7 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
     setResultado(null);
     setGenerando(false);
     setUrlPrenda(null);
+    setNota('');
     if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
   }, []);
 
@@ -310,7 +315,7 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
     setGenerando(true);
     try {
       const { data, error } = await createClient().functions.invoke('foto-modelo', {
-        body: { itemId: abierta.id, personaPath: modelo },
+        body: { itemId: abierta.id, personaPath: modelo, nota: nota.trim() },
       });
       if (turno !== generacionRef.current) return;
       if (error || !data?.ok) {
@@ -461,6 +466,43 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
 
   const grande = resultado?.url ?? urlPrenda;
 
+  const campoNota = (
+    <div className="mt-4">
+      <label htmlFor="nota-ia" className="text-label font-medium">
+        Nota para la IA <span className="font-normal text-muted">(opcional)</span>
+      </label>
+      <input
+        id="nota-ia"
+        type="text"
+        value={nota}
+        maxLength={200}
+        onChange={(e) => setNota(e.target.value)}
+        placeholder="Ej: short no tan corto, polo por fuera"
+        className="mt-1.5 w-full rounded-[--radius-control] border border-line bg-surface px-3 py-2.5 text-label"
+      />
+      <div className="-mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1 pb-1">
+        {NOTAS_RAPIDAS.map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() =>
+              setNota((previa) =>
+                previa.toLowerCase().includes(n.toLowerCase())
+                  ? previa
+                  : previa.trim()
+                    ? `${previa.trim()}, ${n.toLowerCase()}`
+                    : n,
+              )
+            }
+            className="tap shrink-0 rounded-full border border-line bg-bg px-3 py-1.5 text-caption"
+          >
+            + {n}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <div className="mx-auto max-w-3xl px-4 pb-24 pt-safe">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 py-3 backdrop-blur">
@@ -516,6 +558,11 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
 
       {resultado ? (
         <div className="mt-4 space-y-2">
+          {resultado.fuente === 'ia' && (
+            <p className="text-caption text-muted">
+              ¿No quedó bien? Escribe una nota abajo y toca «Otra vez».
+            </p>
+          )}
           <button
             type="button"
             onClick={() => void guardar()}
@@ -544,6 +591,7 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
               ✕ Descartar
             </button>
           </div>
+          {resultado.fuente === 'ia' && campoNota}
         </div>
       ) : (
         <>
@@ -592,6 +640,8 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
               siguientes prendas.
             </p>
           )}
+
+          {campoNota}
 
           <div className="mt-4 space-y-2">
             <button
