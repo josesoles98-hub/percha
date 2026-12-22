@@ -527,7 +527,11 @@ async function procesar(aj: Ajustes, fila: Fila, bytes: Uint8Array, tipo: Imagen
     const id = await responder(aj, fila.chat_id, citado, pregunta);
     if (id) await supabase.from('registro_whatsapp').update({ respuesta_id: id }).eq('id', fila.id);
   } catch (e) {
-    const detalle = e instanceof Error ? e.message : String(e);
+    const crudo = e instanceof Error ? e.message : String(e);
+    // Sin saldo en Anthropic: que se entienda qué hacer, no el error en inglés.
+    const detalle = /credit balance/i.test(crudo)
+      ? 'La IA se quedó sin saldo (Anthropic). Recarga y vuelve a subir la foto.'
+      : crudo.slice(0, 200);
     await supabase.from('registro_whatsapp').update({ accion: 'error', detalle }).eq('id', fila.id);
     const id = await responder(aj, fila.chat_id, citado, '⚠️ No pude leer esta foto. Márcala a mano en Percha, por favor.');
     if (id) await supabase.from('registro_whatsapp').update({ respuesta_id: id }).eq('id', fila.id);
