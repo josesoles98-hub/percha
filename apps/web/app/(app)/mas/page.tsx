@@ -57,6 +57,9 @@ export default async function MasPage() {
         <Fila href="/gorras" icono="🧢" etiqueta="Gorras (poner precio)" />
         <Fila href="/gorras/premio" icono="🎁" etiqueta="Premio del registro (gorras)" />
         <Fila href="/publicar" icono="📣" etiqueta="Publicar" />
+        {temaDeTienda(membresia.storeId) === 'visera' && (
+          <Fila href="/contra-entrega" icono="💵" etiqueta="Contra entrega (cobrar y dar clave)" />
+        )}
         {membresia.role === 'owner' && temaDeTienda(membresia.storeId) === 'visera' && (
           <Fila href="/canal" icono="📢" etiqueta="Canal de WhatsApp (aprobar posts)" />
         )}

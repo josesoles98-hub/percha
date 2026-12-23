@@ -56,7 +56,7 @@ export function ImportarBoletas({ storeIds }: { storeIds: string[] }) {
             detalle: 'No se pudo leer el documento o el código en este PDF',
           });
         } else {
-          const resultado = await importarBoleta(supabase, storeIds, datos, codigo);
+          const resultado = await importarBoleta(supabase, storeIds, datos, codigo, clave);
 
           // El PDF real, para poder compartirlo tal cual — algunos
           // clientes desconfían de solo un código escrito.

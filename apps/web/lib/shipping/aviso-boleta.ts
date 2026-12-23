@@ -1,5 +1,7 @@
 import { buildWhatsAppUrl } from '@percha/core';
 
+import { soles } from '@/lib/contraentrega';
+
 /**
  * El aviso al cliente cuando su pedido sale por Shalom. Lo usan el botón
  * de la ficha del pedido y la nota "Boletas por enviar", así los dos dicen
@@ -11,13 +13,36 @@ export function mensajeBoleta({
   boletaUrl,
   codigo,
   clave,
+  saldoCents = null,
 }: {
   nombre: string;
   tienda: string;
   boletaUrl: string | null;
   codigo: string | null;
   clave: string | null;
+  /** Contra entrega sin pagar: se avisa el saldo y NUNCA va la clave. */
+  saldoCents?: number | null;
 }): string {
+  if (saldoCents) {
+    return [
+      `¡Hola, ${nombre}! 😊`,
+      '',
+      'Su pedido ya está en camino 📦',
+      '',
+      boletaUrl ? 'Esta es su guía de envío:' : null,
+      boletaUrl,
+      boletaUrl ? '' : null,
+      codigo ? `Código de pedido: ${codigo}` : null,
+      `Saldo pendiente: *${soles(saldoCents)}*`,
+      '',
+      'Cuando llegue a su agencia le avisamos. Al cancelar el saldo le enviamos su clave de recojo.',
+      '',
+      `¡Gracias por elegir ${tienda}!`,
+    ]
+      .filter((linea): linea is string => linea !== null)
+      .join('\n');
+  }
+
   return [
     `¡Hola, ${nombre}! ☺️`,
     '',
@@ -46,6 +71,10 @@ export interface AvisoParaNota {
   codigo: string;
   clave: string | null;
   boletaUrl: string | null;
+  /** Saldo contra entrega todavía sin pagar. */
+  saldoCents?: number | null;
+  /** La Visera: nadie dijo aún si debe saldo, así que va sin la clave. */
+  faltaDecidirSaldo?: boolean;
 }
 
 /** "JUAN pérez" → "Juan Pérez". */
@@ -110,7 +139,10 @@ export function armarNotaBoletas(
 
     for (const aviso of deLaTienda) {
       const nombre = nombrePropio(aviso.cliente);
-      const etiqueta = aviso.agencia ? `${nombre} · ${nombrePropio(aviso.agencia)}` : nombre;
+      const etiqueta =
+        (aviso.agencia ? `${nombre} · ${nombrePropio(aviso.agencia)}` : nombre) +
+        (aviso.saldoCents ? ` · debe ${soles(aviso.saldoCents)}` : '') +
+        (aviso.faltaDecidirSaldo ? ' · ⚠️ va SIN clave: falta poner su saldo en Contra entrega' : '');
       const url = buildWhatsAppUrl(
         mensajeBoleta({
           nombre: nombre.split(' ')[0] ?? '',
@@ -118,6 +150,7 @@ export function armarNotaBoletas(
           boletaUrl: aviso.boletaUrl,
           codigo: aviso.codigo,
           clave: aviso.clave,
+          saldoCents: aviso.saldoCents,
         }),
         aviso.telefono ?? undefined,
       );

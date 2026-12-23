@@ -42,6 +42,8 @@ export function FichaPedido({
   fotosCliente,
   boletaUrl,
   claveRecojo,
+  saldoPorCobrar = null,
+  faltaDecidirSaldo = false,
 }: {
   pedido: Pedido;
   store: StoreSettings;
@@ -49,6 +51,9 @@ export function FichaPedido({
   boletaUrl: string | null;
   /** Clave de 4 dígitos que Shalom le pide al destinatario para recoger. */
   claveRecojo: string | null;
+  /** Contra entrega sin pagar: el aviso va con el saldo y sin la clave. */
+  saldoPorCobrar?: number | null;
+  faltaDecidirSaldo?: boolean;
 }) {
   const router = useRouter();
   const { mostrar } = useToast();
@@ -151,6 +156,7 @@ export function FichaPedido({
       boletaUrl,
       codigo: pedido.envio?.trackingCode ?? null,
       clave: claveRecojo,
+      saldoCents: saldoPorCobrar,
     });
 
     const url = buildWhatsAppUrl(mensaje, pedido.customer?.phone ?? undefined);
@@ -368,6 +374,17 @@ export function FichaPedido({
             {estado === 'draft' && 'Reabrir pedido'}
           </button>
         ))}
+
+        {(saldoPorCobrar !== null || faltaDecidirSaldo) && pedido.status !== 'cancelled' && (
+          <Link
+            href="/contra-entrega"
+            className="tap block w-full rounded-[--radius-control] border border-status-reserved/40 bg-status-reserved/10 px-4 py-3 text-label font-medium"
+          >
+            {saldoPorCobrar !== null
+              ? `💵 Contra entrega: debe ${dinero(saldoPorCobrar)}. El aviso va sin la clave ›`
+              : '❓ Falta decir si debe saldo. Mientras tanto, el aviso va sin la clave ›'}
+          </Link>
+        )}
 
         {pedido.customer?.phone && pedido.status !== 'cancelled' && (
           <button

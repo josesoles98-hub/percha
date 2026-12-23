@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { permisoDeClave } from '@/lib/contraentrega';
 import type { DocType, EnvioParaExportar, PackageType } from '@percha/core';
 
 import { getSiteUrl } from '../env';
@@ -326,6 +327,10 @@ export interface Envio {
   status: string;
   trackingCode: string | null;
   exportBatchId: string | null;
+  contraEntrega: boolean | null;
+  saldoCents: number | null;
+  claveRecojo: string | null;
+  pagadoAt: string | null;
 }
 
 const COLUMNAS_PEDIDO = `
@@ -335,7 +340,8 @@ const COLUMNAS_PEDIDO = `
               orders_count, total_spent_cents ),
   order_items ( item_id, price_cents, items ( code, name ) ),
   shipments ( id, origin_agency_id, destiny_agency_id, package_type,
-              packages_count, status, tracking_code, export_batch_id )
+              packages_count, status, tracking_code, export_batch_id,
+              contra_entrega, saldo_cents, clave_recojo, saldo_pagado_at )
 `;
 
 function mapPedido(fila: Record<string, unknown>, agencias: Map<number, string>): Pedido {
@@ -358,6 +364,10 @@ function mapPedido(fila: Record<string, unknown>, agencias: Map<number, string>)
         status: envioCrudo.status as string,
         trackingCode: (envioCrudo.tracking_code as string) ?? null,
         exportBatchId: (envioCrudo.export_batch_id as string) ?? null,
+        contraEntrega: (envioCrudo.contra_entrega as boolean | null) ?? null,
+        saldoCents: (envioCrudo.saldo_cents as number | null) ?? null,
+        claveRecojo: (envioCrudo.clave_recojo as string | null) ?? null,
+        pagadoAt: (envioCrudo.saldo_pagado_at as string | null) ?? null,
       }
     : null;
 
@@ -1298,6 +1308,8 @@ export async function importarBoleta(
   storeIds: string[],
   datos: { dni: string | null; telefono: string | null },
   trackingCode: string,
+  /** Se guarda en el envío: la de la tienda la pisa el lote siguiente. */
+  clave: string,
 ): Promise<ResultadoImportarBoleta> {
   // Se prueba en orden: el documento tal cual; si es un RUC de persona
   // ("10" + DNI + dígito), el DNI que lleva dentro —en Percha se guarda el
@@ -1359,7 +1371,7 @@ export async function importarBoleta(
 
   const { error } = await supabase
     .from('shipments')
-    .update({ tracking_code: trackingCode })
+    .update({ tracking_code: trackingCode, clave_recojo: clave })
     .eq('id', envio.id as string);
 
   if (error) return { ok: false, motivo: error.message };
@@ -1393,8 +1405,11 @@ export interface BoletaPorAvisar {
   telefono: string | null;
   agencia: string | null;
   codigo: string;
+  /** null si todavía no se le puede dar (contra entrega sin pagar). */
   clave: string | null;
   boletaUrl: string | null;
+  saldoCents: number | null;
+  faltaDecidirSaldo: boolean;
 }
 
 /**
@@ -1411,7 +1426,9 @@ export async function listarPorAvisar(
   const [{ data: envios }, { data: tiendas }] = await Promise.all([
     supabase
       .from('shipments')
-      .select('id, store_id, tracking_code, destiny_agency_id, orders!inner(id, code, status, customers(full_name, phone))')
+      .select(
+        'id, store_id, tracking_code, destiny_agency_id, contra_entrega, saldo_cents, clave_recojo, saldo_pagado_at, orders!inner(id, code, status, customers(full_name, phone))',
+      )
       .in('store_id', storeIds)
       .not('tracking_code', 'is', null)
       .in('orders.status', ESPERAN_BOLETA),
@@ -1449,6 +1466,11 @@ export async function listarPorAvisar(
       const pedido = f.orders as Record<string, unknown>;
       const cliente = pedido.customers as { full_name: string; phone: string | null } | null;
       const tienda = tiendaPorId.get(f.store_id as string);
+      const permiso = permisoDeClave(f.store_id as string, {
+        contraEntrega: f.contra_entrega as boolean | null,
+        saldoCents: f.saldo_cents as number | null,
+        pagadoAt: f.saldo_pagado_at as string | null,
+      });
       return {
         orderId: pedido.id as string,
         orderCode: pedido.code as string,
@@ -1458,7 +1480,11 @@ export async function listarPorAvisar(
         telefono: cliente?.phone ?? null,
         agencia: agencias.get(f.destiny_agency_id as number) ?? null,
         codigo: f.tracking_code as string,
-        clave: (tienda?.pickup_key as string | null) ?? null,
+        clave: permiso.darClave
+          ? ((f.clave_recojo as string | null) ?? (tienda?.pickup_key as string | null) ?? null)
+          : null,
+        saldoCents: permiso.saldoCents,
+        faltaDecidirSaldo: permiso.faltaDecidir,
         boletaUrl: urls.get(`${f.store_id as string}/${f.id as string}.pdf`) ?? null,
       };
     })
