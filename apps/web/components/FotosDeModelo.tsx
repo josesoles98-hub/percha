@@ -23,7 +23,8 @@ import { useToast, vibrar } from './Toast';
  * Fotos de modelo (18/12/2026).
  *
  * Lista de las prendas disponibles SIN foto de modelo (las más nuevas
- * primero). Al tocar una se abre con su foto ya cargada y la dueña:
+ * primero). Al tocar una se abre con su foto ya cargada (si tiene varias,
+ * se elige cuál usa la IA tocando su miniatura; por defecto, la primera) y:
  *   · elige la foto de un modelo y toca «Generar»: la IA le pone la prenda
  *     (Función Edge `foto-modelo`), o
  *   · sube una foto que ya tiene con la prenda puesta («Ya tengo la foto»).
@@ -174,7 +175,12 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
   const [guardando, setGuardando] = useState(false);
   // Nota para la IA de ESTA prenda (ej. «short no tan corto»); se borra al pasar a otra.
   const [nota, setNota] = useState('');
+  // Cuál de las fotos de la prenda usa la IA (position). null = la primera.
+  const [fotoElegida, setFotoElegida] = useState<number | null>(null);
   const generacionRef = useRef(0);
+  const fotoActual = abierta ? (abierta.fotos.find((f) => f.position === fotoElegida) ?? abierta.fotos[0]) : undefined;
+  const rutaPrenda = fotoActual?.storage_path;
+  const miniActual = fotoActual?.thumb_path && fotoActual.thumb_path !== 'x' ? urlMediana(fotoActual.thumb_path) : null;
 
   const abrir = useCallback((prenda: Prenda | null) => {
     generacionRef.current += 1; // una generación en curso de otra prenda ya no sirve
@@ -183,21 +189,27 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
     setGenerando(false);
     setUrlPrenda(null);
     setNota('');
+    setFotoElegida(null);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
   }, []);
 
   // Foto grande de la prenda abierta (la mediana se ve mientras llega).
   useEffect(() => {
-    const ruta = abierta?.fotos[0]?.storage_path;
-    if (!ruta) return;
+    if (!rutaPrenda) return;
     let vigente = true;
-    void firmarFotos(createClient(), [ruta]).then((urls) => {
-      if (vigente) setUrlPrenda(urls.get(ruta) ?? null);
+    void firmarFotos(createClient(), [rutaPrenda]).then((urls) => {
+      if (vigente) setUrlPrenda(urls.get(rutaPrenda) ?? null);
     });
     return () => {
       vigente = false;
     };
-  }, [abierta]);
+  }, [rutaPrenda]);
+
+  const elegirFoto = (position: number) => {
+    if (position === fotoActual?.position) return;
+    setUrlPrenda(null);
+    setFotoElegida(position);
+  };
 
   // Desde la ficha de una prenda: ?prenda=PR-000983 la abre directo.
   useEffect(() => {
@@ -315,7 +327,7 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
     setGenerando(true);
     try {
       const { data, error } = await createClient().functions.invoke('foto-modelo', {
-        body: { itemId: abierta.id, personaPath: modelo, nota: nota.trim() },
+        body: { itemId: abierta.id, personaPath: modelo, nota: nota.trim(), fotoPosicion: fotoActual?.position },
       });
       if (turno !== generacionRef.current) return;
       if (error || !data?.ok) {
@@ -528,7 +540,7 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
       <div className="relative mt-3">
         <div
           className="flex h-[50dvh] w-full items-center justify-center overflow-hidden rounded-[--radius-card] bg-line bg-contain bg-center bg-no-repeat"
-          style={!resultado && abierta.mini ? { backgroundImage: `url("${abierta.mini}")` } : undefined}
+          style={!resultado && miniActual ? { backgroundImage: `url("${miniActual}")` } : undefined}
         >
           {grande && (
             // eslint-disable-next-line @next/next/no-img-element
@@ -547,10 +559,10 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
         <span className="absolute left-2 top-2 rounded-full bg-bg/90 px-2.5 py-1 text-caption font-medium">
           {resultado ? (resultado.fuente === 'ia' ? '✨ Generada' : '📷 Tu foto') : 'Prenda'}
         </span>
-        {resultado && abierta.mini && (
+        {resultado && miniActual && (
           <div
             className="absolute bottom-2 right-2 h-24 w-[72px] rounded-[--radius-control] border-2 border-bg bg-line bg-cover bg-center shadow"
-            style={{ backgroundImage: `url("${abierta.mini}")` }}
+            style={{ backgroundImage: `url("${miniActual}")` }}
             aria-label="Prenda"
           />
         )}
@@ -595,6 +607,38 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
         </div>
       ) : (
         <>
+          {abierta.fotos.length > 1 && (
+            <>
+              <p className="mt-4 text-label font-medium">
+                Foto de la prenda <span className="font-normal text-muted">(la que usa la IA)</span>
+              </p>
+              <div className="-mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-1">
+                {abierta.fotos.map((f, i) => {
+                  const mini = f.thumb_path && f.thumb_path !== 'x' ? urlMediana(f.thumb_path) : null;
+                  const elegida = f.position === fotoActual?.position;
+                  return (
+                    <button
+                      key={f.storage_path}
+                      type="button"
+                      onClick={() => elegirFoto(f.position)}
+                      disabled={generando}
+                      aria-pressed={elegida}
+                      aria-label={`Usar la foto ${i + 1}`}
+                      className={`tap relative block h-20 w-16 shrink-0 rounded-[--radius-control] bg-line bg-cover bg-center ${
+                        elegida ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : 'opacity-60'
+                      }`}
+                      style={mini ? { backgroundImage: `url("${mini}")` } : undefined}
+                    >
+                      <span className="absolute bottom-0.5 left-0.5 rounded bg-bg/90 px-1 text-[11px] font-medium leading-tight">
+                        {i + 1}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
           <p className="mt-4 text-label font-medium">Modelo</p>
           <div className="-mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-1">
             <label className="tap flex h-20 w-16 shrink-0 cursor-pointer flex-col items-center justify-center rounded-[--radius-control] border border-dashed border-line bg-surface text-center text-caption text-muted">

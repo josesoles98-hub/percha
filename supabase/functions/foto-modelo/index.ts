@@ -197,10 +197,12 @@ Deno.serve(async (req) => {
     return responder({ ok: false, faltaClave: true, error: 'Falta conectar el generador (clave de Replicate).' });
   }
 
-  const { itemId, personaPath, nota: notaCruda } = (await req.json().catch(() => ({}))) as {
+  const { itemId, personaPath, nota: notaCruda, fotoPosicion } = (await req.json().catch(() => ({}))) as {
     itemId?: string;
     personaPath?: string;
     nota?: string;
+    /** 23/12: cuál foto de la prenda usar (position); si no viene, la primera. */
+    fotoPosicion?: number;
   };
   const nota = typeof notaCruda === 'string' ? notaCruda.replace(/\s+/g, ' ').replace(/"/g, "'").trim().slice(0, 200) : '';
   if (!itemId || !personaPath) return responder({ ok: false, error: 'Falta la prenda o la foto del modelo' }, 400);
@@ -222,12 +224,13 @@ Deno.serve(async (req) => {
     return responder({ ok: false, error: 'La foto del modelo no es de tu tienda' }, 403);
   }
 
-  // La foto general de la prenda: la primera (las que no tienen modelo
-  // empiezan con la prenda entera). La HD conserva mejor logos y letras.
+  // La foto de la prenda: la que eligió la dueña o, si no eligió, la primera
+  // (las que no tienen modelo empiezan con la prenda entera). La HD conserva
+  // mejor logos y letras.
   const fotos = ((item.item_photos ?? []) as Array<{ position: number; storage_path: string; hd_path: string | null }>)
     .slice()
     .sort((a, b) => a.position - b.position);
-  const general = fotos[0];
+  const general = fotos.find((f) => f.position === fotoPosicion) ?? fotos[0];
   if (!general) return responder({ ok: false, error: 'La prenda no tiene foto' });
 
   const [{ data: firmadas }, proporcion] = await Promise.all([
