@@ -1283,13 +1283,20 @@ async function redactarYGuardar(
 
 async function revisarTiendaConCandado(ajustes: Ajustes) {
   const deWhatsApp = await chatsEsperandoRespuesta(ajustes.hl_location_id, CHATS_A_MIRAR);
-  // Si Instagram o Facebook fallan, WhatsApp se atiende igual.
+  // Si Instagram o Facebook fallan, WhatsApp se atiende igual (y la vuelta lo cuenta en `redes`).
+  const redes: Record<string, number | string> = {};
   const deRedes = await Promise.all(
     (ajustes.redes_activo ? REDES : []).map((canal) =>
-      chatsEsperandoRespuesta(ajustes.hl_location_id, 30, canal).catch((e) => {
-        console.error('No se pudieron leer los chats de', canal, e);
-        return [] as Conversacion[];
-      }),
+      chatsEsperandoRespuesta(ajustes.hl_location_id, 30, canal)
+        .then((lista) => {
+          redes[canal] = lista.length;
+          return lista;
+        })
+        .catch((e) => {
+          console.error('No se pudieron leer los chats de', canal, e);
+          redes[canal] = `error: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
+          return [] as Conversacion[];
+        }),
     ),
   );
   const chats = [...deWhatsApp, ...deRedes.flat()];
@@ -1337,7 +1344,7 @@ async function revisarTiendaConCandado(ajustes: Ajustes) {
     resultados.push(await redactarYGuardar(ajustes, conv, mensajes, ultimo, true));
   }
 
-  return { tienda: ajustes.store_id, revisados: chats.length, resultados };
+  return { tienda: ajustes.store_id, revisados: chats.length, redes, resultados };
 }
 
 /**
