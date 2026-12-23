@@ -524,6 +524,14 @@ async function tallasDelCatalogo(storeId: string): Promise<string | null> {
   return texto;
 }
 
+/** Ya no está: se le ofrece el catálogo de su talla para no perder la venta. */
+function textoAgotado(sizeLabel: string | null, catalogo: string | null) {
+  if (!catalogo) return 'Agotado 😥';
+  const talla = sizeLabel ? tallaParaCliente(sizeLabel) : '';
+  const link = `${catalogo}${talla ? `?talla=${encodeURIComponent(talla)}` : ''}`;
+  return [`Agotado 😥 Pero mira lo que tenemos${talla ? ` en talla ${talla}` : ''} 👇`, link, '¿Alguna te gusta?'].join('\n');
+}
+
 /** Ajusta la respuesta del modelo con las plantillas de venta cuando corresponde. */
 function aplicarPlantillas(
   d: Decision,
@@ -572,15 +580,11 @@ function aplicarPlantillas(
   if (d.intencion === 'disponibilidad') {
     const vendida = reconocida && reconocida.effective_status !== 'available';
     // Ya no está → "Agotado" y, para no perder la venta, el catálogo de su talla.
-    // Nunca sale solo: la dueña confirma que de verdad ya no está.
+    // En WhatsApp nunca sale solo: la dueña confirma que de verdad ya no está.
     if (reconocida && vendida) {
-      const talla = reconocida.size_label ? tallaParaCliente(reconocida.size_label) : '';
-      const link = catalogo ? `${catalogo}${talla ? `?talla=${encodeURIComponent(talla)}` : ''}` : null;
       return {
         ...base,
-        respuesta: link
-          ? [`Agotado 😥 Pero mira lo que tenemos${talla ? ` en talla ${talla}` : ''} 👇`, link, '¿Alguna te gusta?'].join('\n')
-          : 'Agotado 😥',
+        respuesta: textoAgotado(reconocida.size_label, catalogo),
         necesitaHumano: true,
         nota: `⚠️ En Percha ${reconocida.code} figura como ${reconocida.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}. Si de verdad sigue libre, cambia el mensaje por "Aún disponible ✅ ¿Deseas reservar o pago completo?".`,
         accion: 'none',
@@ -745,6 +749,7 @@ function fotosSinResponder(mensajes: Mensaje[], canal: Canal) {
 // ── Llevar la venta en Instagram y Facebook ────────────────────────────
 //
 //   1. oferta  → reconoció la prenda SIN dudas y está libre: talla y precio.
+//                Si ya está vendida o reservada: "Agotado" y el catálogo de su talla.
 //   2. numeros → el cliente la acepta: Yape y Plin para separar o pagar.
 //   3. El comprobante SIEMPRE lo revisa la tienda (una captura se puede
 //      falsificar): recién con su OK la prenda queda separada o vendida.
@@ -779,7 +784,11 @@ async function prendaLibre(storeId: string, itemId: string, conversacion: string
     .maybeSingle();
   if (error || !fila) return { fila: null, motivo: 'No pude revisar la prenda en Percha.' };
   if (fila.effective_status !== 'available') {
-    return { fila: null, motivo: `⚠️ ${fila.code} ya figura como ${fila.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}.` };
+    return {
+      fila: null,
+      agotada: true,
+      motivo: `⚠️ ${fila.code} ya figura como ${fila.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}.`,
+    };
   }
   if (!(fila.price_cents > 0)) return { fila: null, motivo: `${fila.code} no tiene precio en Percha.` };
 
@@ -834,7 +843,7 @@ function invitacionAlGrupo(mensajes: Mensaje[], link: string) {
 
 /**
  * El siguiente paso de la venta.
- *   { venta, texto } → se puede enviar solo.
+ *   { texto, venta } → se puede enviar solo (venta null: la prenda ya no está).
  *   { motivo }       → había una venta en curso, pero la tiene que ver la tienda.
  *   null             → este mensaje no va de comprar una prenda: sigue el camino normal.
  */
@@ -844,7 +853,7 @@ async function pasoDeVenta(
   mensajes: Mensaje[],
   d: Decision,
   reconocida: Candidata | undefined,
-): Promise<{ venta: Venta; texto: string } | { motivo: string } | null> {
+): Promise<{ venta: Venta | null; texto: string } | { motivo: string } | null> {
   const canal = aCanal(conv.canal);
   if (canal === 'whatsapp' || !ajustes.redes_auto || !ajustes.ventas_auto) return null;
   const fotos = fotosSinResponder(mensajes, canal);
@@ -855,7 +864,17 @@ async function pasoDeVenta(
     // Lo reconocido tiene que venir de lo que acaba de mandar, no de una foto vieja del chat.
     const textos = sinResponder(mensajes).map((m) => m.body ?? '').join(' ').toUpperCase();
     if (!fotos.length && !textos.includes(reconocida.code.toUpperCase())) return null;
-    const { fila, motivo } = await prendaLibre(ajustes.store_id, reconocida.id, conv.id);
+    const nuevo = !mensajes.some((m) => m.direction === 'outbound');
+    const { fila, motivo, agotada } = await prendaLibre(ajustes.store_id, reconocida.id, conv.id);
+    if (agotada) {
+      return {
+        venta: null,
+        texto: [
+          `${nuevo ? '¡Hola! 👋 ' : ''}${textoAgotado(reconocida.size_label, await linkCatalogo(ajustes.store_id))}`,
+          ...invitacionAlGrupo(mensajes, linkDelGrupo(ajustes)),
+        ].join('\n'),
+      };
+    }
     if (!fila) return { motivo };
     const precio = fila.price_cents / 100;
     if (d.precio_soles > 0 && d.precio_soles !== precio) {
@@ -866,7 +885,6 @@ async function pasoDeVenta(
       return { motivo: `Pide talla ${d.prenda_talla} y ${fila.code} es ${talla}.` };
     }
     const reserva = esZapatilla(`${fila.ai_tipo ?? ''} ${fila.name ?? ''} ${d.prenda_tipo}`) ? RESERVA_ZAPATILLAS : RESERVA;
-    const nuevo = !mensajes.some((m) => m.direction === 'outbound');
     return {
       venta: { paso: 'oferta', item_id: fila.id, code: fila.code, precio, reserva },
       texto: [
@@ -1505,17 +1523,19 @@ async function redactarYGuardar(
     /** Invitación al grupo que ya salió mientras la respuesta de la prenda espera a la tienda. */
     let invitacion: { id: string | null; texto: string } | null = null;
     const paso = autoEnvio ? await pasoDeVenta(ajustes, conv, mensajes, decision, reconocida) : null;
-    const venta = paso && 'venta' in paso ? paso.venta : null;
-    if (paso && 'venta' in paso) {
+    const deVenta = paso && 'texto' in paso ? paso : null;
+    const venta = deVenta?.venta ?? null;
+    if (deVenta) {
       // Si algo impide enviarla, queda lista como borrador.
-      Object.assign(p, { respuesta: paso.texto, accion: 'none', precio: paso.venta.precio, saldo: 0, itemId: paso.venta.item_id });
-    } else if (paso) {
+      Object.assign(p, { respuesta: deVenta.texto, accion: 'none', saldo: 0 });
+      if (venta) Object.assign(p, { precio: venta.precio, itemId: venta.item_id });
+    } else if (paso && 'motivo' in paso) {
       p.nota = [paso.motivo, p.nota].filter(Boolean).join(' ');
       p.necesitaHumano = true;
       p.soloSeguro = false;
     }
-    const solo = paso && 'venta' in paso
-      ? { texto: paso.texto, completa: true }
+    const solo = deVenta
+      ? { texto: deVenta.texto, completa: true }
       : canal === 'whatsapp'
         ? {
             texto: ajustes.auto_reply && p.soloSeguro && !llevaNumerosDePago(p.respuesta) ? p.respuesta : '',
@@ -1544,8 +1564,8 @@ async function redactarYGuardar(
         ? { status: 'sent', final_reply: solo.texto, decided_at: new Date().toISOString(), auto_sent: true }
         : {}),
       proposed_reply: p.respuesta || null,
-      needs_human: enviadoSolo && venta ? false : p.necesitaHumano,
-      human_note: enviadoSolo && venta ? null : p.nota || null,
+      needs_human: enviadoSolo && deVenta ? false : p.necesitaHumano,
+      human_note: enviadoSolo && deVenta ? null : p.nota || null,
       suggested_action: p.accion,
       action_data: {
         marca: decision.prenda_marca,
