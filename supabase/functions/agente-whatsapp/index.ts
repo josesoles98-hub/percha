@@ -749,7 +749,7 @@ function fotosSinResponder(mensajes: Mensaje[], canal: Canal) {
 // ── Llevar la venta en Instagram y Facebook ────────────────────────────
 //
 //   1. oferta  → reconoció la prenda SIN dudas y está libre: talla y precio.
-//                Si ya está vendida o reservada: "Agotado" y el catálogo de su talla.
+//                Si ya está vendida o reservada: se le dice y se le manda al club de WhatsApp.
 //   2. numeros → el cliente la acepta: Yape y Plin para separar o pagar.
 //   3. El comprobante SIEMPRE lo revisa la tienda (una captura se puede
 //      falsificar): recién con su OK la prenda queda separada o vendida.
@@ -870,8 +870,9 @@ async function pasoDeVenta(
       return {
         venta: null,
         texto: [
-          `${nuevo ? '¡Hola! 👋 ' : ''}${textoAgotado(reconocida.size_label, await linkCatalogo(ajustes.store_id))}`,
-          ...invitacionAlGrupo(mensajes, linkDelGrupo(ajustes)),
+          `${nuevo ? '¡Hola! 👋 ' : ''}Esa prenda ya está agotada 😥`,
+          'Puedes encontrar prendas similares en nuestro club de WhatsApp 👇',
+          linkDelGrupo(ajustes),
         ].join('\n'),
       };
     }
