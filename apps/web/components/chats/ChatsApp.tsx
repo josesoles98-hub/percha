@@ -58,6 +58,14 @@ function useCadaRato(fn: () => void, ms: number, activo = true) {
   }, [ms, activo]);
 }
 
+/**
+ * El cliente escribió lo último o, en Instagram y Facebook, el agente ya lo
+ * invitó al grupo pero la respuesta de su prenda todavía espera tu OK.
+ */
+function esperaRespuesta(c: ChatResumen) {
+  return c.deCliente || (c.borrador && (c.canal ?? "whatsapp") !== "whatsapp");
+}
+
 export function ChatsApp({ storeId }: { storeId: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [chats, setChats] = useState<ChatResumen[] | null>(null);
@@ -137,9 +145,9 @@ export function ChatsApp({ storeId }: { storeId: string }) {
         (c.telefono ?? "").replace(/\D/g, "").includes(texto.replace(/\D/g, "") || "␀")
       );
     }
-    return filtro === "todos" || c.deCliente;
+    return filtro === "todos" || esperaRespuesta(c);
   });
-  const porResponder = (chats ?? []).filter((c) => c.deCliente).length;
+  const porResponder = (chats ?? []).filter(esperaRespuesta).length;
   const comentariosPendientes = comentarios?.lista.length ?? 0;
 
   return (

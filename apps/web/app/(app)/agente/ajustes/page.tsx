@@ -32,6 +32,8 @@ export default async function AgenteAjustesPage() {
     promoMinSoles: 25,
     autoReply: false,
     redesActivo: false,
+    redesAuto: false,
+    grupoVip: '',
     comentariosActivo: false,
     comentariosReglas: '',
     metaPageId: '',

@@ -74,8 +74,7 @@ export function AgenteAjustes({
         <span>
           <span className="block font-medium">Instagram y Facebook 📲</span>
           <span className="text-caption text-muted">
-            También lee esos mensajes y te deja la respuesta escrita. Ahí nada sale solo: siempre espera tu OK.
-            Antes hay que conectar los dos canales en HighLevel.
+            También lee esos mensajes y te deja la respuesta escrita. Los dos canales van conectados en HighLevel.
           </span>
         </span>
         <input
@@ -85,6 +84,37 @@ export function AgenteAjustes({
           className="size-6 shrink-0 accent-[--color-accent]"
         />
       </label>
+
+      {a.redesActivo && (
+        <div className="space-y-4 rounded-[--radius-card] border border-line bg-surface p-4">
+          <label className="tap flex items-center justify-between gap-4">
+            <span>
+              <span className="block font-medium">Responder solo en Instagram y Facebook 🤖</span>
+              <span className="text-caption text-muted">
+                Contesta las dudas simples e invita al grupo. Confirmar una prenda, los pagos y los reclamos te esperan
+                a ti.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={a.redesAuto}
+              onChange={(e) => cambiar('redesAuto', e.target.checked)}
+              className="size-6 shrink-0 accent-[--color-accent]"
+            />
+          </label>
+          <label className="block">
+            <span className="block text-label font-medium">Link del grupo de WhatsApp</span>
+            <span className="text-caption text-muted">Cámbialo aquí cuando el grupo se llene.</span>
+            <input
+              type="url"
+              value={a.grupoVip}
+              onChange={(e) => cambiar('grupoVip', e.target.value)}
+              placeholder="https://chat.whatsapp.com/…"
+              className="mt-2 w-full rounded-[--radius-control] border border-line bg-bg px-3 py-2 text-label"
+            />
+          </label>
+        </div>
+      )}
 
       <label className="tap flex items-center justify-between gap-4 rounded-[--radius-card] border border-line bg-surface p-4">
         <span>

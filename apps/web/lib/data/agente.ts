@@ -81,8 +81,12 @@ export interface AjustesAgente {
   promoMinSoles: number;
   /** Envía solo los mensajes simples; lo demás sigue esperando aprobación. */
   autoReply: boolean;
-  /** Atiende también Instagram y Facebook (ahí todo espera aprobación). */
+  /** Atiende también Instagram y Facebook . */
   redesActivo: boolean;
+  /** En Instagram y Facebook responde solo lo simple e invita al grupo. */
+  redesAuto: boolean;
+  /** Link del grupo de WhatsApp vigente. */
+  grupoVip: string;
   /** Agente de comentarios de los anuncios de Meta. */
   comentariosActivo: boolean;
   comentariosReglas: string;
@@ -216,6 +220,8 @@ export async function getAjustesAgente(
     promoMinSoles: data.promo_min_soles ?? 25,
     autoReply: data.auto_reply ?? false,
     redesActivo: data.redes_activo ?? false,
+    redesAuto: data.redes_auto ?? false,
+    grupoVip: data.grupo_vip ?? '',
     comentariosActivo: data.comentarios_activo ?? false,
     comentariosReglas: data.comentarios_reglas ?? '',
     metaPageId: data.meta_page_id ?? '',
@@ -245,6 +251,8 @@ export async function guardarAjustesAgente(
     promo_min_soles: Math.max(0, Math.round(ajustes.promoMinSoles) || 0),
     auto_reply: ajustes.autoReply,
     redes_activo: ajustes.redesActivo,
+    redes_auto: ajustes.redesAuto,
+    grupo_vip: ajustes.grupoVip.trim() || null,
     comentarios_activo: ajustes.comentariosActivo,
     comentarios_reglas: ajustes.comentariosReglas,
     meta_page_id: limpio(ajustes.metaPageId),

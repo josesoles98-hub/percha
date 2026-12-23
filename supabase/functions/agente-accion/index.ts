@@ -179,7 +179,18 @@ Deno.serve(async (req) => {
       const esPromo = draft.kind === 'promo';
       const canal = aCanal(draft.canal);
       const mensajes = esPromo ? [] : await mensajesDelChat(draft.hl_conversation_id, 5, canal);
-      const ultimo = mensajes.at(-1);
+      // La invitación al grupo que mandó el propio agente no cuenta como respuesta.
+      const invitacion = (draft.action_data as { invitacion?: { id: string | null; texto: string } } | null)?.invitacion;
+      const ultimo = mensajes
+        .filter(
+          (m) =>
+            !(
+              invitacion &&
+              m.direction === 'outbound' &&
+              (m.id === invitacion.id || (m.body ?? '').trim() === invitacion.texto.trim())
+            ),
+        )
+        .at(-1);
       if (!esPromo && ultimo && ultimo.id !== draft.hl_last_message_id) {
         await admin
           .from('agent_drafts')

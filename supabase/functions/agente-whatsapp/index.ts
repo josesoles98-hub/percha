@@ -25,7 +25,7 @@ import webpush from 'npm:web-push@3';
 
 import {
   chatsEsperandoRespuesta,
-  enviarWhatsApp,
+  enviarPorCanal,
   mensajesDelChat,
   type Conversacion,
   type Mensaje,
@@ -65,8 +65,12 @@ interface Ajustes {
   hl_location_id: string;
   /** Si está prendido, los mensajes simples salen solos (ver `soloSeguro`). */
   auto_reply: boolean;
-  /** Atender también Instagram y Facebook. Ahí nada sale solo: siempre espera el OK. */
+  /** Atender también Instagram y Facebook. */
   redes_activo: boolean;
+  /** En Instagram y Facebook, enviar solo lo seguro e invitar al grupo. */
+  redes_auto: boolean;
+  /** Link del grupo de WhatsApp vigente. */
+  grupo_vip: string | null;
 }
 
 // ── Lo que Claude debe devolver ────────────────────────────────────────
@@ -372,6 +376,8 @@ interface PrendaDelChat {
   precio: number; // soles; 0 = no se sabe
   itemId: string | null;
   zapatilla: boolean;
+  /** Precios distintos vistos para esta conversación: con más de uno, el saldo no se calcula solo. */
+  precios: number[];
 }
 
 /** Lo que se sabe de la prenda: lo de este mensaje, o lo que se guardó en un borrador anterior del mismo chat. */
@@ -387,8 +393,11 @@ async function prendaDelChat(
   let descripcion = desc(d.prenda_tipo, d.prenda_marca || reconocida?.brand_name || '', d.prenda_talla || reconocida?.size_label || '');
   let precio = d.precio_soles > 0 ? d.precio_soles : reconocida ? reconocida.price_cents / 100 : 0;
   let itemId = reconocida?.id ?? null;
+  const precios = new Set<number>();
+  if (d.precio_soles > 0) precios.add(d.precio_soles);
+  if (reconocida && reconocida.price_cents > 0) precios.add(reconocida.price_cents / 100);
 
-  if (!precio || !itemId) {
+  {
     // "Guardar el precio desde el principio": el borrador de cuando preguntó
     // por la prenda ya tiene el precio de la captura y la prenda reconocida.
     const { data: previos } = await supabase
@@ -401,13 +410,13 @@ async function prendaDelChat(
       .limit(10);
     for (const p of previos ?? []) {
       const a = (p.action_data ?? {}) as Record<string, unknown>;
+      if (Number(a.precio_soles) > 0) precios.add(Number(a.precio_soles));
       if (!precio && Number(a.precio_soles) > 0) precio = Number(a.precio_soles);
       if (!itemId && typeof a.item_id === 'string') itemId = a.item_id;
       if (!descripcion) descripcion = desc(String(a.tipo ?? ''), String(a.marca ?? ''), String(a.talla ?? ''));
-      if (precio && itemId) break;
     }
   }
-  return { descripcion, precio, itemId, zapatilla: esZapatilla(`${descripcion} ${d.prenda_tipo}`) };
+  return { descripcion, precio, itemId, zapatilla: esZapatilla(`${descripcion} ${d.prenda_tipo}`), precios: [...precios] };
 }
 
 interface Propuesta {
@@ -622,7 +631,8 @@ function aplicarPlantillas(
     const monto = d.monto_comprobante;
     const esReserva = prenda.precio ? monto < prenda.precio : monto <= RESERVA_ZAPATILLAS;
     if (esReserva) {
-      const saldo = prenda.precio ? Math.max(0, prenda.precio - monto) : 0;
+      const dudoso = prenda.precios.length > 1;
+      const saldo = prenda.precio && !dudoso ? Math.max(0, prenda.precio - monto) : 0;
       return {
         ...base,
         respuesta: [
@@ -635,7 +645,7 @@ function aplicarPlantillas(
             : 'Envíanos tu nombre completo y la captura de la prenda donde se vea el precio, para registrarla correctamente ✨',
         ].join('\n'),
         necesitaHumano: true,
-        nota: `Comprobante de ${soles(monto)} → reserva${prenda.descripcion ? ` de ${prenda.descripcion}` : ''}${saldo ? `, saldo ${soles(saldo)}` : ''}. Revisa el pago en tu Yape/Plin antes de enviar y aprobar.`,
+        nota: `Comprobante de ${soles(monto)} → reserva${prenda.descripcion ? ` de ${prenda.descripcion}` : ''}${saldo ? `, saldo ${soles(saldo)}` : ''}. ${dudoso ? `⚠️ Vi precios distintos (${prenda.precios.map(soles).join(', ')}): escribe tú el saldo. ` : ''}Revisa el pago en tu Yape/Plin antes de enviar y aprobar.`,
         accion: 'reservar',
         saldo,
         soloSeguro: false,
@@ -659,8 +669,49 @@ function aplicarPlantillas(
   return base;
 }
 
-/** Link al grupo VIP (el mismo que usaba la bienvenida de HighLevel). */
-const LINK_GRUPO_VIP = 'https://services.msgsndr.com/urls/l/cN8FlCZFOb';
+/** Si en Ajustes no hay link del grupo: el enlace de HighLevel. */
+const LINK_GRUPO_RESPALDO = 'https://services.msgsndr.com/urls/l/cN8FlCZFOb';
+
+function linkDelGrupo(ajustes: Ajustes) {
+  return ajustes.grupo_vip?.trim() || LINK_GRUPO_RESPALDO;
+}
+
+/** ¿La tienda ya le mandó el grupo en este chat? (cualquier link, también el de la automatización de Meta) */
+function yaTieneElGrupo(mensajes: Mensaje[]) {
+  return mensajes.some(
+    (m) => m.direction === 'outbound' && /chat\.whatsapp\.com|msgsndr\.com\/urls|grupo VIP/i.test(m.body ?? ''),
+  );
+}
+
+/**
+ * Lo que sale solo por Instagram o Facebook, o '' si nada debe salir.
+ *  · Respuesta segura → sale, con la invitación al grupo si aún no la tiene.
+ *  · Pregunta por una prenda → sale la invitación; el "disponible" espera a la tienda.
+ *  · Pagos, reclamos y todo lo demás → nada: espera a la tienda.
+ */
+function envioSoloEnRedes(p: Propuesta, decision: Decision, mensajes: Mensaje[], link: string) {
+  const invitado = yaTieneElGrupo(mensajes);
+  if (p.soloSeguro && p.respuesta && !llevaNumerosDePago(p.respuesta)) {
+    const texto =
+      invitado || p.respuesta.includes(link)
+        ? p.respuesta
+        : `${p.respuesta}\n\nÚnete a nuestro grupo VIP de WhatsApp: ahí publicamos primero todas las prendas con precio y talla 👇\n${link}`;
+    return { texto, completa: true };
+  }
+  if (decision.intencion === 'disponibilidad' && !invitado) {
+    const nuevo = !mensajes.some((m) => m.direction === 'outbound');
+    return {
+      texto: [
+        `${nuevo ? '¡Hola! 👋 ' : ''}En un momento te confirmamos esa prenda 🤍`,
+        '',
+        'Mientras tanto, únete a nuestro grupo VIP de WhatsApp: ahí publicamos primero todas las prendas con precio y talla 👇',
+        link,
+      ].join('\n'),
+      completa: false,
+    };
+  }
+  return { texto: '', completa: false };
+}
 
 /** Primer mensaje de alguien que llega por un anuncio de Meta y la tienda aún no le habló. */
 function esLeadDeAnuncioNuevo(mensajes: Mensaje[]) {
@@ -668,11 +719,11 @@ function esLeadDeAnuncioNuevo(mensajes: Mensaje[]) {
   return mensajes.some((m) => m.direction === 'inbound' && /\*Source URL:\*|\*Headline:\*/i.test(m.body ?? ''));
 }
 
-function bienvenidaDeAnuncio(nombre: string | null | undefined): Propuesta {
+function bienvenidaDeAnuncio(nombre: string | null | undefined, link: string): Propuesta {
   const primerNombre = (nombre ?? '').trim().split(/\s+/)[0] ?? '';
   return {
     respuesta: [
-      `¡Hola${primerNombre ? ` ${primerNombre}` : ''}! 👋 Gracias por escribir a American Vintage Club 🇺🇸 Vendemos ropa americana vintage original. Publicamos las prendas primero en nuestro grupo VIP: ${LINK_GRUPO_VIP}`,
+      `¡Hola${primerNombre ? ` ${primerNombre}` : ''}! 👋 Gracias por escribir a American Vintage Club 🇺🇸 Vendemos ropa americana vintage original. Publicamos las prendas primero en nuestro grupo VIP: ${link}`,
       '',
       '¿Cómo comprar?',
       '1️⃣ Nos mandas la captura de la prenda que te gustó',
@@ -699,7 +750,7 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
       respuesta: '', necesita_humano: false, nota_para_la_duena: '', accion: 'none', prenda_marca: '',
       prenda_talla: '', prenda_tipo: '', precio_soles: 0, saldo_soles: 0, intencion: 'otro', monto_comprobante: 0,
     } as Decision;
-    return { error: null, decision, prendas: [] as Candidata[], reconocida: undefined as Candidata | undefined, propuesta: bienvenidaDeAnuncio(conv.fullName || conv.contactName) } as const;
+    return { error: null, decision, prendas: [] as Candidata[], reconocida: undefined as Candidata | undefined, propuesta: bienvenidaDeAnuncio(conv.fullName || conv.contactName, linkDelGrupo(ajustes)) } as const;
   }
   const { decision, imagenes, error } = await redactar(ajustes, conv, mensajes);
   if (!decision) return { error: error ?? 'Sin respuesta', decision: null } as const;
@@ -732,12 +783,17 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
 }
 
 /** Lo que cambia cuando el cliente escribe por Instagram o Facebook. */
-function reglasDeRedes(canal: Canal) {
+function reglasDeRedes(canal: Canal, link: string, primerMensaje: boolean) {
   return [
     `ESTE CHAT ES POR ${NOMBRE_CANAL[canal].toUpperCase()}, no por WhatsApp:`,
     '- La mayoría es gente nueva que vio una publicación y pregunta el precio.',
+    '- EL OBJETIVO aquí es que se una al grupo VIP de WhatsApp: ' + link + ' . Ahí publicamos primero todas las prendas con precio y talla.',
+    primerMensaje
+      ? '- La Tienda todavía no le ha escrito: aquí SÍ empieza con "¡Hola! 👋", responde lo que preguntó e invítalo al grupo con el link.'
+      : '- Ya hay conversación: no saludes, y no repitas el link del grupo si la Tienda ya se lo mandó.',
     '- Si mandó la foto o captura de UNA prenda y pregunta el precio, la talla o si hay, eso es intencion "disponibilidad" (salvo que la Tienda ya le haya respondido por esa prenda).',
-    '- Si pregunta el precio o pide información SIN foto y no se sabe de qué prenda habla, pídele la captura de la prenda e invítalo al grupo VIP de WhatsApp, donde están todas con precio y talla: ' + LINK_GRUPO_VIP + ' (no repitas el link si la Tienda ya se lo mandó en este chat).',
+    '- Si pregunta el precio o pide información SIN foto y no se sabe de qué prenda habla, pídele la captura de la prenda (sin inventar precios) e invítalo al grupo. Eso es seguro: necesita_humano false.',
+    '- Si solo manda un emoji, una reacción o menciona la tienda en una historia, deja la respuesta vacía.',
     '- No uses *asteriscos* para negritas: aquí se ven como asteriscos.',
   ].join('\n');
 }
@@ -787,7 +843,7 @@ async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[
   const texto = [
     `Ahora en Perú es ${horaLima()}.`,
     `Cliente: ${nombre}.`,
-    canal === 'whatsapp' ? '' : reglasDeRedes(canal),
+    canal === 'whatsapp' ? '' : reglasDeRedes(canal, linkDelGrupo(ajustes), !mensajes.some((m) => m.direction === 'outbound')),
     tallas
       ? `TALLAS EN EL CATÁLOGO AHORA (talla: cuántas prendas): ${tallas}. Una talla que no está en esta lista NO tiene prendas en el catálogo.`
       : '',
@@ -1226,13 +1282,25 @@ async function redactarYGuardar(
 
     // Mensaje simple y el agente tiene permiso: se envía ya, sin esperar a la dueña.
     let enviadoSolo = false;
-    if (autoEnvio && canal === 'whatsapp' && ajustes.auto_reply && p.soloSeguro && p.respuesta && !llevaNumerosDePago(p.respuesta)) {
+    /** Invitación al grupo que ya salió mientras la respuesta de la prenda espera a la tienda. */
+    let invitacion: { id: string | null; texto: string } | null = null;
+    const solo =
+      canal === 'whatsapp'
+        ? {
+            texto: ajustes.auto_reply && p.soloSeguro && !llevaNumerosDePago(p.respuesta) ? p.respuesta : '',
+            completa: true,
+          }
+        : ajustes.redes_auto
+          ? envioSoloEnRedes(p, decision, mensajes, linkDelGrupo(ajustes))
+          : { texto: '', completa: false };
+    if (autoEnvio && solo.texto) {
       // Mientras Claude pensaba, alguien pudo responder o el cliente escribir de nuevo.
-      const ahoraUltimo = (await mensajesDelChat(conv.id, 3)).at(-1);
+      const ahoraUltimo = (await mensajesDelChat(conv.id, 3, canal)).at(-1);
       if (ahoraUltimo?.id === ultimo.id) {
         try {
-          await enviarWhatsApp(conv.contactId, p.respuesta);
-          enviadoSolo = true;
+          const enviado = await enviarPorCanal(conv.contactId, solo.texto, canal);
+          if (solo.completa) enviadoSolo = true;
+          else invitacion = { id: enviado.messageId ?? null, texto: solo.texto };
         } catch (e) {
           console.error('No se pudo enviar solo', conv.id, e);
         }
@@ -1242,7 +1310,7 @@ async function redactarYGuardar(
     await supabase.from('agent_drafts').insert({
       ...base,
       ...(enviadoSolo
-        ? { status: 'sent', final_reply: p.respuesta, decided_at: new Date().toISOString(), auto_sent: true }
+        ? { status: 'sent', final_reply: solo.texto, decided_at: new Date().toISOString(), auto_sent: true }
         : {}),
       proposed_reply: p.respuesta || null,
       needs_human: p.necesitaHumano,
@@ -1257,6 +1325,7 @@ async function redactarYGuardar(
         monto_comprobante: decision.monto_comprobante,
         intencion: decision.intencion,
         item_id: p.itemId,
+        ...(invitacion ? { invitacion } : {}),
       },
       item_matches: prendas,
     });
@@ -1268,7 +1337,7 @@ async function redactarYGuardar(
     await avisar(
       ajustes.store_id,
       p.necesitaHumano ? `👀 ${nombre} te necesita` : `💬 Respuesta lista para ${nombre}`,
-      [reconocida ? `Prenda ${reconocida.code}` : '', p.nota || p.respuesta || 'Revisa el chat']
+      [invitacion ? 'Ya lo invité al grupo' : '', reconocida ? `Prenda ${reconocida.code}` : '', p.nota || p.respuesta || 'Revisa el chat']
         .filter(Boolean)
         .join(' · '),
     );
@@ -1373,7 +1442,7 @@ Deno.serve(async (req) => {
 
   const { data: tiendas } = await supabase
     .from('agent_settings')
-    .select('store_id, cerebro, model, hl_location_id, auto_reply, redes_activo')
+    .select('store_id, cerebro, model, hl_location_id, auto_reply, redes_activo, redes_auto, grupo_vip')
     .eq('enabled', true)
     .not('hl_location_id', 'is', null);
 
