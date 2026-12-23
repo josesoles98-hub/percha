@@ -85,10 +85,14 @@ export interface AjustesAgente {
   redesActivo: boolean;
   /** En Instagram y Facebook responde solo lo simple e invita al grupo. */
   redesAuto: boolean;
+  /** En Instagram y Facebook ofrece la prenda reconocida y pasa los números de pago. */
+  ventasAuto: boolean;
   /** Link del grupo de WhatsApp vigente. */
   grupoVip: string;
-  /** Agente de comentarios de los anuncios de Meta. */
+  /** Agente de comentarios de anuncios, publicaciones y reels. */
   comentariosActivo: boolean;
+  /** Los responde solo; las quejas esperan. */
+  comentariosAuto: boolean;
   comentariosReglas: string;
   metaPageId: string;
   metaIgUserId: string;
@@ -221,8 +225,10 @@ export async function getAjustesAgente(
     autoReply: data.auto_reply ?? false,
     redesActivo: data.redes_activo ?? false,
     redesAuto: data.redes_auto ?? false,
+    ventasAuto: data.ventas_auto ?? false,
     grupoVip: data.grupo_vip ?? '',
     comentariosActivo: data.comentarios_activo ?? false,
+    comentariosAuto: data.comentarios_auto ?? false,
     comentariosReglas: data.comentarios_reglas ?? '',
     metaPageId: data.meta_page_id ?? '',
     metaIgUserId: data.meta_ig_user_id ?? '',
@@ -252,8 +258,10 @@ export async function guardarAjustesAgente(
     auto_reply: ajustes.autoReply,
     redes_activo: ajustes.redesActivo,
     redes_auto: ajustes.redesAuto,
+    ventas_auto: ajustes.ventasAuto,
     grupo_vip: ajustes.grupoVip.trim() || null,
     comentarios_activo: ajustes.comentariosActivo,
+    comentarios_auto: ajustes.comentariosAuto,
     comentarios_reglas: ajustes.comentariosReglas,
     meta_page_id: limpio(ajustes.metaPageId),
     meta_ig_user_id: limpio(ajustes.metaIgUserId),

@@ -1,4 +1,5 @@
-// Cliente mínimo de la API Graph de Meta para los comentarios de los anuncios.
+// Cliente mínimo de la API Graph de Meta para los comentarios de los anuncios,
+// las publicaciones y los reels.
 //
 // La llave es el token de un "usuario del sistema" del portfolio comercial
 // (Configuración del negocio → Usuarios del sistema) con acceso a la página,
@@ -6,6 +7,7 @@
 // Funciones Edge: META_TOKEN. Nunca se guarda en la base de datos ni en el repo.
 //
 // Permisos que necesita: ads_read, pages_show_list, pages_read_engagement,
+// pages_read_user_content,
 // pages_manage_engagement, pages_messaging, instagram_basic,
 // instagram_manage_comments, instagram_manage_messages, business_management.
 
@@ -124,26 +126,27 @@ export interface ComentarioMeta {
   yaRespondido: boolean;
 }
 
-export async function comentariosDeFacebook(postId: string, pageId: string): Promise<ComentarioMeta[]> {
-  const token = await tokenDePagina(pageId);
-  const r = await graph<{
-    data: {
-      id: string;
-      message?: string;
-      created_time: string;
-      from?: { id: string; name: string };
-      comments?: { data: { from?: { id: string } }[] };
-    }[];
-  }>(`${postId}/comments`, {
-    token,
-    params: {
-      fields: 'id,message,created_time,from{id,name},comments.limit(10){from{id}}',
-      order: 'reverse_chronological',
-      filter: 'toplevel',
-      limit: '50',
-    },
-  });
-  return (r.data ?? [])
+interface ComentarioFb {
+  id: string;
+  message?: string;
+  created_time: string;
+  from?: { id: string; name: string };
+  comments?: { data: { from?: { id: string } }[] };
+}
+interface ComentarioIg {
+  id: string;
+  text?: string;
+  timestamp: string;
+  username?: string;
+  from?: { id: string; username: string };
+  replies?: { data: { username?: string }[] };
+}
+
+const CAMPOS_FB = 'id,message,created_time,from{id,name},comments.limit(10){from{id}}';
+const CAMPOS_IG = 'id,text,timestamp,username,from{id,username},replies{username}';
+
+function deFacebook(lista: ComentarioFb[] | undefined, pageId: string): ComentarioMeta[] {
+  return (lista ?? [])
     .filter((c) => c.from?.id !== pageId)
     .map((c) => ({
       id: c.id,
@@ -155,20 +158,8 @@ export async function comentariosDeFacebook(postId: string, pageId: string): Pro
     }));
 }
 
-export async function comentariosDeInstagram(mediaId: string, miUsuario: string): Promise<ComentarioMeta[]> {
-  const r = await graph<{
-    data: {
-      id: string;
-      text?: string;
-      timestamp: string;
-      username?: string;
-      from?: { id: string; username: string };
-      replies?: { data: { username?: string }[] };
-    }[];
-  }>(`${mediaId}/comments`, {
-    params: { fields: 'id,text,timestamp,username,from{id,username},replies{username}', limit: '50' },
-  });
-  return (r.data ?? [])
+function deInstagram(lista: ComentarioIg[] | undefined, miUsuario: string): ComentarioMeta[] {
+  return (lista ?? [])
     .filter((c) => (c.username ?? c.from?.username) !== miUsuario)
     .map((c) => ({
       id: c.id,
@@ -178,6 +169,73 @@ export async function comentariosDeInstagram(mediaId: string, miUsuario: string)
       fecha: c.timestamp,
       yaRespondido: (c.replies?.data ?? []).some((h) => h.username === miUsuario),
     }));
+}
+
+export async function comentariosDeFacebook(postId: string, pageId: string): Promise<ComentarioMeta[]> {
+  const token = await tokenDePagina(pageId);
+  const r = await graph<{ data: ComentarioFb[] }>(`${postId}/comments`, {
+    token,
+    params: { fields: CAMPOS_FB, order: 'reverse_chronological', filter: 'toplevel', limit: '50' },
+  });
+  return deFacebook(r.data, pageId);
+}
+
+export async function comentariosDeInstagram(mediaId: string, miUsuario: string): Promise<ComentarioMeta[]> {
+  const r = await graph<{ data: ComentarioIg[] }>(`${mediaId}/comments`, {
+    params: { fields: CAMPOS_IG, limit: '50' },
+  });
+  return deInstagram(r.data, miUsuario);
+}
+
+// ── Publicaciones y reels ──────────────────────────────────────────────
+
+export interface PublicacionConComentarios {
+  id: string;
+  texto: string;
+  comentarios: ComentarioMeta[];
+}
+
+/** Cuántas publicaciones recientes se miran en cada red. Vienen con sus comentarios en una sola consulta. */
+const PUBLICACIONES = '30';
+
+export async function publicacionesDeFacebook(pageId: string): Promise<PublicacionConComentarios[]> {
+  const token = await tokenDePagina(pageId);
+  const r = await graph<{ data: { id: string; message?: string; comments?: { data: ComentarioFb[] } }[] }>(
+    `${pageId}/published_posts`,
+    {
+      token,
+      params: {
+        fields: `id,message,comments.order(reverse_chronological).filter(toplevel).limit(30){${CAMPOS_FB}}`,
+        limit: PUBLICACIONES,
+      },
+    },
+  );
+  return (r.data ?? []).map((p) => ({
+    id: p.id,
+    texto: p.message ?? '',
+    comentarios: deFacebook(p.comments?.data, pageId),
+  }));
+}
+
+export async function publicacionesDeInstagram(
+  igUserId: string,
+  miUsuario: string,
+): Promise<PublicacionConComentarios[]> {
+  const r = await graph<{ data: { id: string; caption?: string; comments?: { data: ComentarioIg[] } }[] }>(
+    `${igUserId}/media`,
+    { params: { fields: `id,caption,comments.limit(30){${CAMPOS_IG}}`, limit: PUBLICACIONES } },
+  );
+  return (r.data ?? []).map((p) => ({
+    id: p.id,
+    texto: p.caption ?? '',
+    comentarios: deInstagram(p.comments?.data, miUsuario),
+  }));
+}
+
+/** De qué cuenta de Instagram es un medio (para no contestar los anuncios de otra marca). */
+export async function duenoDelMedio(mediaId: string) {
+  const r = await graph<{ username?: string }>(mediaId, { params: { fields: 'username' } });
+  return r.username ?? '';
 }
 
 // ── Responder ──────────────────────────────────────────────────────────

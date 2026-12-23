@@ -12,13 +12,7 @@ const MODELOS = [
   { id: 'claude-opus-5-5', nombre: 'Opus', detalle: 'El mejor (~US$220/mes)' },
 ];
 
-export function AgenteAjustes({
-  storeId,
-  iniciales,
-}: {
-  storeId: string;
-  iniciales: AjustesAgente;
-}) {
+export function AgenteAjustes({ storeId, iniciales }: { storeId: string; iniciales: AjustesAgente }) {
   const router = useRouter();
   const [a, setA] = useState(iniciales);
   const [guardando, setGuardando] = useState(false);
@@ -58,8 +52,8 @@ export function AgenteAjustes({
         <span>
           <span className="block font-medium">Responder solo lo simple 🤖</span>
           <span className="text-caption text-muted">
-            Envía sin esperarte: bienvenida, datos para separar, días de envío y dudas que el cerebro
-            responde. Comprobantes, reservas, precios y reclamos siempre esperan tu OK.
+            Envía sin esperarte: bienvenida, datos para separar, días de envío y dudas que el cerebro responde.
+            Comprobantes, reservas, precios y reclamos siempre esperan tu OK.
           </span>
         </span>
         <input
@@ -102,6 +96,23 @@ export function AgenteAjustes({
               className="size-6 shrink-0 accent-[--color-accent]"
             />
           </label>
+          {a.redesAuto && (
+            <label className="tap flex items-center justify-between gap-4">
+              <span>
+                <span className="block font-medium">Llevar la venta 💸</span>
+                <span className="text-caption text-muted">
+                  Si reconoce la prenda sin dudas y está libre en Percha, dice talla y precio y pasa tu Yape y Plin. El
+                  pago siempre lo confirmas tú.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={a.ventasAuto}
+                onChange={(e) => cambiar('ventasAuto', e.target.checked)}
+                className="size-6 shrink-0 accent-[--color-accent]"
+              />
+            </label>
+          )}
           <label className="block">
             <span className="block text-label font-medium">Link del grupo de WhatsApp</span>
             <span className="text-caption text-muted">Cámbialo aquí cuando el grupo se llene.</span>
@@ -136,8 +147,8 @@ export function AgenteAjustes({
           <span>
             <span className="block font-medium">Promo para los que acumulan 🎁</span>
             <span className="text-caption text-muted">
-              Al día {a.promoDay} de acumular, te deja listo un mensaje: una prenda más de S/{a.promoMinSoles} o
-              más en 24 horas y el envío sale gratis. Una vez por cliente; tú lo apruebas.
+              Al día {a.promoDay} de acumular, te deja listo un mensaje: una prenda más de S/{a.promoMinSoles} o más en
+              24 horas y el envío sale gratis. Una vez por cliente; tú lo apruebas.
             </span>
           </span>
           <input
@@ -177,8 +188,8 @@ export function AgenteAjustes({
       <section>
         <h2 className="mb-1 font-medium">Cerebro</h2>
         <p className="mb-2 text-caption text-muted">
-          Cómo habla la tienda, qué puede responder y qué te deja a ti. Lo que cambies aquí lo usa
-          desde el siguiente mensaje.
+          Cómo habla la tienda, qué puede responder y qué te deja a ti. Lo que cambies aquí lo usa desde el siguiente
+          mensaje.
         </p>
         <textarea
           value={a.cerebro}
@@ -191,10 +202,10 @@ export function AgenteAjustes({
       <section className="rounded-[--radius-card] border border-line bg-surface p-4">
         <label className="tap flex items-center justify-between gap-4">
           <span>
-            <span className="block font-medium">Comentarios de anuncios 📣</span>
+            <span className="block font-medium">Comentarios de Facebook e Instagram 📣</span>
             <span className="text-caption text-muted">
-              Cada 2 minutos lee los comentarios de tus anuncios de Facebook e Instagram y te deja la
-              respuesta pública y el mensaje privado listos en Chats → Comentarios. Nada sale sin tu OK.
+              Cada 2 minutos lee los comentarios de tus anuncios y de tus últimas 30 publicaciones y reels, y te deja la
+              respuesta pública y el mensaje privado listos en Chats → Comentarios.
             </span>
           </span>
           <input
@@ -204,6 +215,23 @@ export function AgenteAjustes({
             className="size-6 shrink-0 accent-[--color-accent]"
           />
         </label>
+        {a.comentariosActivo && (
+          <label className="tap flex items-center justify-between gap-4 mt-4">
+            <span>
+              <span className="block font-medium">Responderlos solo 🤖</span>
+              <span className="text-caption text-muted">
+                Contesta e invita al grupo por privado sin esperarte. Las quejas te las avisa y no las responde. Apaga
+                antes la automatización de comentarios de Meta para no escribir dos veces.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={a.comentariosAuto}
+              onChange={(e) => cambiar('comentariosAuto', e.target.checked)}
+              className="size-6 shrink-0 accent-[--color-accent]"
+            />
+          </label>
+        )}
         <h3 className="mb-1 mt-4 text-label font-medium">Cómo responder los comentarios</h3>
         <textarea
           value={a.comentariosReglas}
@@ -278,9 +306,7 @@ export function AgenteAjustes({
       </details>
 
       {aviso && (
-        <p className={`text-label ${aviso.ok ? 'text-status-available' : 'text-status-sold'}`}>
-          {aviso.texto}
-        </p>
+        <p className={`text-label ${aviso.ok ? 'text-status-available' : 'text-status-sold'}`}>{aviso.texto}</p>
       )}
 
       <button

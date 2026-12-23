@@ -14,7 +14,7 @@ function hace(fecha: string) {
   return `hace ${Math.round(h / 24)} d`;
 }
 
-/** Lista de comentarios de los anuncios con la respuesta del agente lista para aprobar. */
+/** Lista de comentarios (anuncios, publicaciones y reels) con la respuesta del agente lista para aprobar. */
 export function Comentarios({
   comentarios,
   conectado,
@@ -29,11 +29,11 @@ export function Comentarios({
   if (!conectado || !activo) {
     return (
       <div className="m-4 rounded-[--radius-card] border border-line bg-surface p-4 text-label">
-        <p className="font-medium">📣 Comentarios de tus anuncios</p>
+        <p className="font-medium">📣 Comentarios de Facebook e Instagram</p>
         <p className="mt-1 text-caption text-muted">
           {!conectado
-            ? "Falta conectar Meta (la llave de Facebook/Instagram). Cuando esté, aquí te aparecerán los comentarios de tus anuncios con la respuesta lista."
-            : "Está apagado. Préndelo en Agente → Ajustes → Comentarios de anuncios."}
+            ? "Falta conectar Meta (la llave de Facebook/Instagram). Cuando esté, aquí te aparecerán los comentarios de tus anuncios, publicaciones y reels con la respuesta lista."
+            : "Está apagado. Préndelo en Agente → Ajustes → Comentarios de Facebook e Instagram."}
         </p>
       </div>
     );

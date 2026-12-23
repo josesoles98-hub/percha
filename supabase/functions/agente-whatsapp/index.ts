@@ -12,8 +12,9 @@
 //   4. Busca en Percha prendas que coincidan con lo que el cliente pidió.
 //   5. Avisa por notificación push.
 //
-// Este archivo NUNCA envía mensajes al cliente: eso lo hace `agente-accion`
-// cuando una persona toca "Enviar".
+// Solo envía sin aprobación lo que se prendió en Agente → Ajustes (lo simple
+// y, en Instagram y Facebook, los pasos de la venta: ver `pasoDeVenta`). Todo
+// lo demás lo envía `agente-accion` cuando una persona toca "Enviar".
 //
 // Secretos: ANTHROPIC_API_KEY, HIGHLEVEL_TOKEN, VAPID_* (los mismos de la
 // cola de publicación). SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY los pone
@@ -69,6 +70,8 @@ interface Ajustes {
   redes_activo: boolean;
   /** En Instagram y Facebook, enviar solo lo seguro e invitar al grupo. */
   redes_auto: boolean;
+  /** En Instagram y Facebook, llevar la venta: ofrecer la prenda reconocida y pasar los números de pago. */
+  ventas_auto: boolean;
   /** Link del grupo de WhatsApp vigente. */
   grupo_vip: string | null;
 }
@@ -87,6 +90,8 @@ interface Decision {
   saldo_soles: number;
   intencion: 'disponibilidad' | 'comprobante' | 'otro';
   monto_comprobante: number;
+  quiere_comprar: 'reservar' | 'pago_completo' | 'sin_decidir' | 'no';
+  pide_algo_mas: boolean;
 }
 
 const ESQUEMA = {
@@ -104,6 +109,8 @@ const ESQUEMA = {
     'saldo_soles',
     'intencion',
     'monto_comprobante',
+    'quiere_comprar',
+    'pide_algo_mas',
   ],
   properties: {
     respuesta: {
@@ -141,6 +148,17 @@ const ESQUEMA = {
     monto_comprobante: {
       type: 'number',
       description: 'Si mandó un comprobante de pago, el monto pagado en soles que se LEE EN LA CAPTURA del pago. Un número escrito en el texto ("restaría 74", "el saldo de 105") NO es el monto pagado. 0 si no hay comprobante o no se lee.',
+    },
+    quiere_comprar: {
+      type: 'string',
+      enum: ['reservar', 'pago_completo', 'sin_decidir', 'no'],
+      description:
+        'Solo si la Tienda YA le ofreció una prenda con su precio en el chat y el último mensaje del cliente la ACEPTA claramente. reservar: quiere separarla con el adelanto. pago_completo: quiere pagarla toda. sin_decidir: la quiere, pero no dice cómo pagará ("la quiero", "sí", "¿a qué número?"). no: todo lo demás (preguntas, dudas, "déjame ver", "mañana te aviso", otra prenda, ya mandó el pago).',
+    },
+    pide_algo_mas: {
+      type: 'boolean',
+      description:
+        'true si en sus últimos mensajes el cliente pide algo MÁS que talla, precio, disponibilidad o comprar UNA prenda: medidas, descuento, otra talla o color, varias prendas, envío, contraentrega, un reclamo o cualquier otra pregunta. false si no.',
     },
   },
 } as const;
@@ -416,7 +434,7 @@ async function prendaDelChat(
       if (!descripcion) descripcion = desc(String(a.tipo ?? ''), String(a.marca ?? ''), String(a.talla ?? ''));
     }
   }
-  return { descripcion, precio, itemId, zapatilla: esZapatilla(`${descripcion} ${d.prenda_tipo}`), precios: [...precios] };
+  return { descripcion, precio, itemId, zapatilla: esZapatilla(`${descripcion} ${d.prenda_tipo} ${reconocida?.ai_tipo ?? ''} ${reconocida?.name ?? ''}`), precios: [...precios] };
 }
 
 interface Propuesta {
@@ -713,6 +731,188 @@ function envioSoloEnRedes(p: Propuesta, decision: Decision, mensajes: Mensaje[],
   return { texto: '', completa: false };
 }
 
+/** Lo que mandó el cliente después de lo último que escribió la tienda. */
+function sinResponder(mensajes: Mensaje[]) {
+  return mensajes.slice(mensajes.map((m) => m.direction).lastIndexOf('outbound') + 1);
+}
+
+function fotosSinResponder(mensajes: Mensaje[], canal: Canal) {
+  return sinResponder(mensajes)
+    .flatMap((m) => m.attachments ?? [])
+    .filter((a) => puedeSerFoto(a, canal, /\.(jpe?g|png|webp)$/i));
+}
+
+// ── Llevar la venta en Instagram y Facebook ────────────────────────────
+//
+//   1. oferta  → reconoció la prenda SIN dudas y está libre: talla y precio.
+//   2. numeros → el cliente la acepta: Yape y Plin para separar o pagar.
+//   3. El comprobante SIEMPRE lo revisa la tienda (una captura se puede
+//      falsificar): recién con su OK la prenda queda separada o vendida.
+//
+// Si algo no calza (precio distinto, otra persona pagándola, el cliente pide
+// algo más), no se envía nada de la venta y el borrador explica por qué.
+
+interface Venta {
+  paso: 'oferta' | 'numeros';
+  item_id: string;
+  code: string;
+  precio: number;
+  reserva: number;
+}
+
+const HORAS_OFERTA = 24;
+/** Mientras otra persona tiene los números de pago de una prenda, no se le ofrece a nadie más. */
+const MINUTOS_PARA_PAGAR = 15;
+
+/** Para comparar mensajes aunque HighLevel cambie espacios o quite asteriscos. */
+function plano(texto: string | null | undefined) {
+  return (texto ?? '').replace(/[\s*]+/g, ' ').trim();
+}
+
+/** Mira Percha en este instante. Devuelve la prenda libre, o el motivo por el que no se puede vender sola. */
+async function prendaLibre(storeId: string, itemId: string, conversacion: string) {
+  const { data: fila, error } = await supabase
+    .from('items_view')
+    .select('id, code, brand_name, size_label, price_cents, effective_status, ai_tipo, name')
+    .eq('store_id', storeId)
+    .eq('id', itemId)
+    .maybeSingle();
+  if (error || !fila) return { fila: null, motivo: 'No pude revisar la prenda en Percha.' };
+  if (fila.effective_status !== 'available') {
+    return { fila: null, motivo: `⚠️ ${fila.code} ya figura como ${fila.effective_status === 'sold' ? 'VENDIDA' : 'RESERVADA'}.` };
+  }
+  if (!(fila.price_cents > 0)) return { fila: null, motivo: `${fila.code} no tiene precio en Percha.` };
+
+  // ¿Alguien más la está pagando? (comprobante por revisar, o recién le pasamos los números)
+  const { data: otros, error: errorOtros } = await supabase
+    .from('agent_drafts')
+    .select('contact_name, created_at, action_data')
+    .eq('store_id', storeId)
+    .eq('action_data->>item_id', itemId)
+    .neq('hl_conversation_id', conversacion)
+    .neq('status', 'discarded')
+    .gte('created_at', new Date(Date.now() - 48 * 3600_000).toISOString());
+  if (errorOtros) return { fila: null, motivo: 'No pude revisar si otra persona la está pagando.' };
+  for (const o of otros ?? []) {
+    const a = (o.action_data ?? {}) as { intencion?: string; venta?: Venta };
+    const quien = o.contact_name ?? 'otra persona';
+    if (a.intencion === 'comprobante') return { fila: null, motivo: `⚠️ ${quien} ya mandó un comprobante por ${fila.code}.` };
+    if (a.venta?.paso === 'numeros' && Date.now() - Date.parse(o.created_at) < MINUTOS_PARA_PAGAR * 60_000) {
+      return { fila: null, motivo: `⚠️ ${quien} está por pagar ${fila.code}: espera a ver si paga.` };
+    }
+  }
+  return { fila, motivo: '' };
+}
+
+/** La oferta que hizo el agente en este chat, si sigue en pie y nadie de la tienda se metió después. */
+async function ofertaVigente(storeId: string, conversacion: string, mensajes: Mensaje[]) {
+  const { data } = await supabase
+    .from('agent_drafts')
+    .select('final_reply, action_data, created_at')
+    .eq('store_id', storeId)
+    .eq('hl_conversation_id', conversacion)
+    .eq('status', 'sent')
+    .eq('auto_sent', true)
+    .gte('created_at', new Date(Date.now() - HORAS_OFERTA * 3600_000).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(20);
+  const conVenta = (data ?? []).find((d) => (d.action_data as { venta?: Venta } | null)?.venta);
+  const venta = (conVenta?.action_data as { venta?: Venta } | undefined)?.venta;
+  if (!conVenta || venta?.paso !== 'oferta') return null;
+  const mios = new Set((data ?? []).map((d) => plano(d.final_reply)));
+  const deLaTienda = mensajes.filter((m) => m.direction === 'outbound').map((m) => plano(m.body));
+  const desde = deLaTienda.lastIndexOf(plano(conVenta.final_reply));
+  if (desde < 0 || deLaTienda.slice(desde).some((t) => !mios.has(t))) return null;
+  return venta;
+}
+
+function invitacionAlGrupo(mensajes: Mensaje[], link: string) {
+  return yaTieneElGrupo(mensajes)
+    ? []
+    : ['', 'Y únete a nuestro grupo VIP de WhatsApp: ahí publicamos primero todas las prendas 👇', link];
+}
+
+/**
+ * El siguiente paso de la venta.
+ *   { venta, texto } → se puede enviar solo.
+ *   { motivo }       → había una venta en curso, pero la tiene que ver la tienda.
+ *   null             → este mensaje no va de comprar una prenda: sigue el camino normal.
+ */
+async function pasoDeVenta(
+  ajustes: Ajustes,
+  conv: Conversacion,
+  mensajes: Mensaje[],
+  d: Decision,
+  reconocida: Candidata | undefined,
+): Promise<{ venta: Venta; texto: string } | { motivo: string } | null> {
+  const canal = aCanal(conv.canal);
+  if (canal === 'whatsapp' || !ajustes.redes_auto || !ajustes.ventas_auto) return null;
+  const fotos = fotosSinResponder(mensajes, canal);
+
+  // 1) Pregunta por una prenda → talla y precio.
+  if (d.intencion === 'disponibilidad') {
+    if (!reconocida?.segura || d.pide_algo_mas || fotos.length > 1) return null;
+    // Lo reconocido tiene que venir de lo que acaba de mandar, no de una foto vieja del chat.
+    const textos = sinResponder(mensajes).map((m) => m.body ?? '').join(' ').toUpperCase();
+    if (!fotos.length && !textos.includes(reconocida.code.toUpperCase())) return null;
+    const { fila, motivo } = await prendaLibre(ajustes.store_id, reconocida.id, conv.id);
+    if (!fila) return { motivo };
+    const precio = fila.price_cents / 100;
+    if (d.precio_soles > 0 && d.precio_soles !== precio) {
+      return { motivo: `La captura dice ${soles(d.precio_soles)} y Percha ${soles(precio)}: confirma el precio.` };
+    }
+    const talla = fila.size_label ? tallaParaCliente(fila.size_label) : '';
+    if (d.prenda_talla.trim() && talla && tallaParaCliente(d.prenda_talla) !== talla) {
+      return { motivo: `Pide talla ${d.prenda_talla} y ${fila.code} es ${talla}.` };
+    }
+    const reserva = esZapatilla(`${fila.ai_tipo ?? ''} ${fila.name ?? ''} ${d.prenda_tipo}`) ? RESERVA_ZAPATILLAS : RESERVA;
+    const nuevo = !mensajes.some((m) => m.direction === 'outbound');
+    return {
+      venta: { paso: 'oferta', item_id: fila.id, code: fila.code, precio, reserva },
+      texto: [
+        `${nuevo ? '¡Hola! 👋 ' : ''}Aún disponible ✅`,
+        [fila.brand_name, talla ? `Talla ${talla}` : '', soles(precio)].filter(Boolean).join(' · '),
+        precio > reserva ? `¿Deseas separarla con ${soles(reserva)} o pago completo?` : '¿La quieres?',
+        ...invitacionAlGrupo(mensajes, linkDelGrupo(ajustes)),
+      ].join('\n'),
+    };
+  }
+
+  // 2) Acepta la prenda que le ofreció el agente → los números de pago.
+  if (d.intencion === 'otro' && d.quiere_comprar !== 'no') {
+    const oferta = await ofertaVigente(ajustes.store_id, conv.id, mensajes);
+    if (!oferta) return { motivo: 'Quiere comprar: revisa qué prenda es y pásale los números.' };
+    if (fotos.length) return { motivo: 'Quiere comprar, pero mandó otra foto: revisa cuál es.' };
+    if (d.pide_algo_mas) return { motivo: `Quiere ${oferta.code}, pero también pregunta algo más.` };
+    const { fila, motivo } = await prendaLibre(ajustes.store_id, oferta.item_id, conv.id);
+    if (!fila) return { motivo };
+    if (fila.price_cents / 100 !== oferta.precio) {
+      return { motivo: `Le ofrecí ${fila.code} a ${soles(oferta.precio)} y ahora figura a ${soles(fila.price_cents / 100)}.` };
+    }
+    const completo = d.quiere_comprar === 'pago_completo' || oferta.precio <= oferta.reserva;
+    const como = completo
+      ? `Paga ${soles(oferta.precio)} a:`
+      : d.quiere_comprar === 'reservar'
+        ? `Para separarla paga ${soles(oferta.reserva)} a:`
+        : `Sepárala con ${soles(oferta.reserva)} o págala completa (${soles(oferta.precio)}) a:`;
+    return {
+      venta: { ...oferta, paso: 'numeros' },
+      texto: [
+        `¡Genial! 🤍 ${como}`,
+        '',
+        MEDIOS_PAGO,
+        '',
+        '📸 Envíanos por aquí la captura del pago y te confirmamos.',
+        '',
+        completo
+          ? '⏱️ Tienes 5 minutos para enviar el pago; si no, la prenda pasa al siguiente interesado.'
+          : `⏱️ Tienes 5 minutos para enviar el pago; si no, la prenda pasa al siguiente interesado. Si la separas, tienes ${DIAS_RESERVA} días para completar el resto.`,
+      ].join('\n'),
+    };
+  }
+  return null;
+}
+
 /** Primer mensaje de alguien que llega por un anuncio de Meta y la tienda aún no le habló. */
 function esLeadDeAnuncioNuevo(mensajes: Mensaje[]) {
   if (mensajes.some((m) => m.direction === 'outbound')) return false;
@@ -749,6 +949,7 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
     const decision = {
       respuesta: '', necesita_humano: false, nota_para_la_duena: '', accion: 'none', prenda_marca: '',
       prenda_talla: '', prenda_tipo: '', precio_soles: 0, saldo_soles: 0, intencion: 'otro', monto_comprobante: 0,
+      quiere_comprar: 'no', pide_algo_mas: false,
     } as Decision;
     return { error: null, decision, prendas: [] as Candidata[], reconocida: undefined as Candidata | undefined, propuesta: bienvenidaDeAnuncio(conv.fullName || conv.contactName, linkDelGrupo(ajustes)) } as const;
   }
@@ -767,6 +968,11 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
     .flatMap((m) => m.attachments ?? [])
     .filter((a) => puedeSerFoto(a, canal, /\.jpe?g$/i))
     .slice(-4);
+  // Llevando la venta: si acaba de mandar UNA foto, se busca esa y no una de más arriba.
+  if (canal !== 'whatsapp' && ajustes.ventas_auto && decision.intencion === 'disponibilidad') {
+    const nuevas = fotosSinResponder(mensajes, canal);
+    if (nuevas.length === 1) urlsFotosCliente.splice(0, urlsFotosCliente.length, ...nuevas);
+  }
   const prendas = await buscarPrendas(ajustes.model, ajustes.store_id, decision, imagenes, textosCliente, urlsFotosCliente);
   const reconocida = prendas.find((p) => p.elegida);
   const prenda = await prendaDelChat(ajustes.store_id, conv.id, decision, reconocida);
@@ -930,7 +1136,11 @@ interface Candidata {
   price_cents: number;
   effective_status: string;
   foto: string | null;
+  /** Tipo de prenda que Percha le puso por la foto ("casaca", "zapatillas"…). */
+  ai_tipo?: string | null;
   elegida?: boolean;
+  /** Reconocida sin dudas (por su código o porque es la misma foto): se puede ofrecer sin que nadie la revise. */
+  segura?: boolean;
 }
 
 type Imagen = { mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; data: string };
@@ -963,7 +1173,7 @@ async function buscarCandidatas(storeId: string, d: Decision): Promise<Candidata
 
     let q = supabase
       .from('items_view')
-      .select('id, code, name, brand_name, size_label, price_cents, effective_status, photos')
+      .select('id, code, name, brand_name, size_label, price_cents, effective_status, photos, ai_tipo')
       .eq('store_id', storeId)
       .neq('effective_status', 'hidden')
       .order('created_at', { ascending: false })
@@ -1014,10 +1224,15 @@ const ESQUEMA_PRENDA = {
   },
 } as const;
 
-/** Compara la foto del cliente con las candidatas. Devuelve el índice elegido o -1. */
-async function elegirPorFoto(modelo: string, fotosCliente: Imagen[], candidatas: Candidata[]) {
+/** Compara la foto del cliente con las candidatas. Devuelve el índice elegido (o -1) y si no quedan dudas. */
+async function elegirPorFoto(
+  modelo: string,
+  fotosCliente: Imagen[],
+  candidatas: Candidata[],
+): Promise<{ indice: number; segura: boolean }> {
+  const ninguna = { indice: -1, segura: false };
   const conFoto = candidatas.filter((c) => c.foto);
-  if (!fotosCliente.length || !conFoto.length) return -1;
+  if (!fotosCliente.length || !conFoto.length) return ninguna;
 
   const contenido: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: 'Foto que mandó el cliente (suele ser una captura de la publicación):' },
@@ -1044,14 +1259,14 @@ async function elegirPorFoto(modelo: string, fotosCliente: Imagen[], candidatas:
     messages: [{ role: 'user', content: contenido }],
   });
   const bloque = r.content.find((b) => b.type === 'text');
-  if (r.stop_reason === 'refusal' || !bloque || bloque.type !== 'text') return -1;
+  if (r.stop_reason === 'refusal' || !bloque || bloque.type !== 'text') return ninguna;
   try {
     const { numero, seguridad } = JSON.parse(bloque.text) as { numero: number; seguridad: string };
-    if (!numero || seguridad === 'baja') return -1;
+    if (!numero || seguridad === 'baja') return ninguna;
     const elegida = conFoto[numero - 1];
-    return elegida ? candidatas.indexOf(elegida) : -1;
+    return elegida ? { indice: candidatas.indexOf(elegida), segura: seguridad === 'alta' } : ninguna;
   } catch {
-    return -1;
+    return ninguna;
   }
 }
 
@@ -1064,10 +1279,10 @@ async function prendasPorCodigo(storeId: string, textos: string[]) {
   if (!codigos.length) return [];
   const { data } = await supabase
     .from('items_view')
-    .select('id, code, name, brand_name, size_label, price_cents, effective_status, photos')
+    .select('id, code, name, brand_name, size_label, price_cents, effective_status, photos, ai_tipo')
     .eq('store_id', storeId)
     .in('code', codigos);
-  return data?.length ? (await conFotos(data)).map((p) => ({ ...p, elegida: true })) : [];
+  return data?.length ? (await conFotos(data)).map((p) => ({ ...p, elegida: true, segura: data.length === 1 && codigos.length === 1 })) : [];
 }
 
 /** Prendas de Percha que podrían ser la que pide el cliente; la reconocida (por código o foto) va primero. */
@@ -1138,7 +1353,7 @@ async function prendasPorHuella(modelo: string, storeId: string, urls: string[])
   const orden = [...mejor.entries()].sort((a, b) => a[1].dist - b[1].dist).slice(0, 6);
   const { data: filas } = await supabase
     .from('items_view')
-    .select('id, code, name, brand_name, size_label, price_cents, effective_status, photos')
+    .select('id, code, name, brand_name, size_label, price_cents, effective_status, photos, ai_tipo')
     .eq('store_id', storeId)
     .neq('effective_status', 'hidden')
     .in('id', orden.map(([id]) => id));
@@ -1150,15 +1365,19 @@ async function prendasPorHuella(modelo: string, storeId: string, urls: string[])
   const segunda = orden[1];
   // La misma foto reenviada y sin otra igual de cerca: no hace falta preguntarle a Claude.
   let indice = -1;
+  let segura = false;
   if (primera[1].dist <= HUELLA_IGUAL && (!segunda || segunda[1].dist - primera[1].dist >= 4)) {
     indice = candidatas.findIndex((c) => c.id === primera[0]);
+    segura = true;
   } else {
     const foto = await fotoEnBase64(primera[1].url);
-    if (foto) indice = await elegirPorFoto(modelo, [foto], candidatas).catch(() => -1);
+    if (foto) {
+      ({ indice, segura } = await elegirPorFoto(modelo, [foto], candidatas).catch(() => ({ indice: -1, segura: false })));
+    }
   }
   if (indice < 0) return candidatas.slice(0, 5);
   const [elegida] = candidatas.splice(indice, 1);
-  return [{ ...elegida, elegida: true }, ...candidatas.slice(0, 4)];
+  return [{ ...elegida, elegida: true, segura }, ...candidatas.slice(0, 4)];
 }
 
 async function buscarPrendas(
@@ -1179,14 +1398,15 @@ async function buscarPrendas(
   if (!candidatas.length) return porHuella;
 
   let indice = -1;
+  let segura = false;
   try {
-    indice = await elegirPorFoto(modelo, fotos, candidatas);
+    ({ indice, segura } = await elegirPorFoto(modelo, fotos, candidatas));
   } catch {
     // Si la comparación falla, igual se muestran las candidatas.
   }
   if (indice >= 0) {
     const [elegida] = candidatas.splice(indice, 1);
-    return [{ ...elegida, elegida: true }, ...candidatas.slice(0, 4)];
+    return [{ ...elegida, elegida: true, segura }, ...candidatas.slice(0, 4)];
   }
   return candidatas.slice(0, 5);
 }
@@ -1284,8 +1504,19 @@ async function redactarYGuardar(
     let enviadoSolo = false;
     /** Invitación al grupo que ya salió mientras la respuesta de la prenda espera a la tienda. */
     let invitacion: { id: string | null; texto: string } | null = null;
-    const solo =
-      canal === 'whatsapp'
+    const paso = autoEnvio ? await pasoDeVenta(ajustes, conv, mensajes, decision, reconocida) : null;
+    const venta = paso && 'venta' in paso ? paso.venta : null;
+    if (paso && 'venta' in paso) {
+      // Si algo impide enviarla, queda lista como borrador.
+      Object.assign(p, { respuesta: paso.texto, accion: 'none', precio: paso.venta.precio, saldo: 0, itemId: paso.venta.item_id });
+    } else if (paso) {
+      p.nota = [paso.motivo, p.nota].filter(Boolean).join(' ');
+      p.necesitaHumano = true;
+      p.soloSeguro = false;
+    }
+    const solo = paso && 'venta' in paso
+      ? { texto: paso.texto, completa: true }
+      : canal === 'whatsapp'
         ? {
             texto: ajustes.auto_reply && p.soloSeguro && !llevaNumerosDePago(p.respuesta) ? p.respuesta : '',
             completa: true,
@@ -1313,8 +1544,8 @@ async function redactarYGuardar(
         ? { status: 'sent', final_reply: solo.texto, decided_at: new Date().toISOString(), auto_sent: true }
         : {}),
       proposed_reply: p.respuesta || null,
-      needs_human: p.necesitaHumano,
-      human_note: p.nota || null,
+      needs_human: enviadoSolo && venta ? false : p.necesitaHumano,
+      human_note: enviadoSolo && venta ? null : p.nota || null,
       suggested_action: p.accion,
       action_data: {
         marca: decision.prenda_marca,
@@ -1326,12 +1557,16 @@ async function redactarYGuardar(
         intencion: decision.intencion,
         item_id: p.itemId,
         ...(invitacion ? { invitacion } : {}),
+        ...(enviadoSolo && venta ? { venta } : {}),
       },
       item_matches: prendas,
     });
 
     const nombre = `${base.contact_name ?? 'Cliente'}${canal === 'whatsapp' ? '' : ` (${NOMBRE_CANAL[canal]})`}`;
     if (enviadoSolo) {
+      if (venta?.paso === 'numeros') {
+        await avisar(ajustes.store_id, `💸 ${nombre} va a pagar ${venta.code}`, `${soles(venta.precio)} · Ya le pasé Yape y Plin. Te aviso cuando mande el comprobante.`);
+      }
       return { chat: conv.id, ok: true, enviadoSolo: true };
     }
     await avisar(
@@ -1442,7 +1677,7 @@ Deno.serve(async (req) => {
 
   const { data: tiendas } = await supabase
     .from('agent_settings')
-    .select('store_id, cerebro, model, hl_location_id, auto_reply, redes_activo, redes_auto, grupo_vip')
+    .select('store_id, cerebro, model, hl_location_id, auto_reply, redes_activo, redes_auto, ventas_auto, grupo_vip')
     .eq('enabled', true)
     .not('hl_location_id', 'is', null);
 
@@ -1457,7 +1692,13 @@ Deno.serve(async (req) => {
     const datos = await datosDePedidos(t.store_id, conv.phone ?? null, mensajes.filter((m) => m.direction === 'inbound').map((m) => m.body ?? ''));
     const r = await prepararBorrador(t, conv, mensajes);
     return new Response(
-      JSON.stringify({ datos, decision: r.decision, propuesta: r.decision ? r.propuesta : null, error: r.error }),
+      JSON.stringify({
+        datos,
+        decision: r.decision,
+        propuesta: r.decision ? r.propuesta : null,
+        venta: r.decision ? await pasoDeVenta({ ...t, ventas_auto: true }, conv, mensajes, r.decision, r.reconocida) : null,
+        error: r.error,
+      }),
       { headers: { 'Content-Type': 'application/json' } },
     );
   }
