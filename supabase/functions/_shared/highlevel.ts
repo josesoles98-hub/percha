@@ -4,6 +4,8 @@
 // Integraciones privadas) y vive como secreto de las Funciones Edge:
 // HIGHLEVEL_TOKEN. Nunca se guarda en la base de datos ni en el repo.
 
+import { TIPO_ENVIO, TIPO_LECTURA, textoParaCanal, type Canal } from './canales.ts';
+
 const BASE = 'https://services.leadconnectorhq.com';
 
 export class HighLevelError extends Error {
@@ -51,6 +53,8 @@ export interface Conversacion {
   lastMessageDate: number;
   lastMessageDirection?: string;
   lastMessageType?: string;
+  /** Por dónde se está leyendo este chat. Sin valor = WhatsApp. */
+  canal?: Canal;
   lastMessageBody?: string;
   unreadCount?: number;
 }
@@ -65,12 +69,16 @@ export interface Mensaje {
   source?: string;
 }
 
-/** Chats de WhatsApp cuyo último mensaje lo escribió el cliente. */
-export async function chatsEsperandoRespuesta(locationId: string, limite = 20) {
+/** Chats de un canal cuyo último mensaje lo escribió el cliente. */
+export async function chatsEsperandoRespuesta(
+  locationId: string,
+  limite = 20,
+  canal: Canal = 'whatsapp',
+): Promise<Conversacion[]> {
   const q = new URLSearchParams({
     locationId,
     lastMessageDirection: 'inbound',
-    lastMessageType: 'TYPE_WHATSAPP',
+    lastMessageType: TIPO_LECTURA[canal],
     sortBy: 'last_message_date',
     sort: 'desc',
     limit: String(limite),
@@ -78,14 +86,18 @@ export async function chatsEsperandoRespuesta(locationId: string, limite = 20) {
   const data = await hl<{ conversations: Conversacion[] }>(`/conversations/search?${q}`, {
     version: '2021-04-15',
   });
-  return data.conversations ?? [];
+  return (data.conversations ?? []).map((c) => ({ ...c, canal }));
 }
 
-/** Chats de WhatsApp más recientes (respondidos o no), para la pantalla Chats. */
-export async function chatsRecientes(locationId: string, limite = 50) {
+/** Chats más recientes de un canal (respondidos o no), para la pantalla Chats. */
+export async function chatsRecientes(
+  locationId: string,
+  limite = 50,
+  canal: Canal = 'whatsapp',
+): Promise<Conversacion[]> {
   const q = new URLSearchParams({
     locationId,
-    lastMessageType: 'TYPE_WHATSAPP',
+    lastMessageType: TIPO_LECTURA[canal],
     sortBy: 'last_message_date',
     sort: 'desc',
     limit: String(limite),
@@ -93,7 +105,7 @@ export async function chatsRecientes(locationId: string, limite = 50) {
   const data = await hl<{ conversations: Conversacion[] }>(`/conversations/search?${q}`, {
     version: '2021-04-15',
   });
-  return data.conversations ?? [];
+  return (data.conversations ?? []).map((c) => ({ ...c, canal }));
 }
 
 /** Deja el chat como leído en HighLevel. */
@@ -105,9 +117,13 @@ export async function marcarLeido(conversationId: string) {
   });
 }
 
-/** Últimos mensajes de WhatsApp de un chat, del más viejo al más nuevo. */
-export async function mensajesDelChat(conversationId: string, limite = 20): Promise<Mensaje[]> {
-  const q = new URLSearchParams({ limit: String(limite), type: 'TYPE_WHATSAPP' });
+/** Últimos mensajes de un chat por un canal, del más viejo al más nuevo. */
+export async function mensajesDelChat(
+  conversationId: string,
+  limite = 20,
+  canal: Canal = 'whatsapp',
+): Promise<Mensaje[]> {
+  const q = new URLSearchParams({ limit: String(limite), type: TIPO_LECTURA[canal] });
   const data = await hl<{ messages: { messages: Mensaje[] } }>(
     `/conversations/${conversationId}/messages?${q}`,
     { version: '2021-04-15' },
@@ -117,11 +133,16 @@ export async function mensajesDelChat(conversationId: string, limite = 20): Prom
   );
 }
 
-export async function enviarWhatsApp(contactId: string, mensaje: string) {
+export function enviarWhatsApp(contactId: string, mensaje: string) {
+  return enviarPorCanal(contactId, mensaje, 'whatsapp');
+}
+
+/** Responde por el mismo lado por donde escribió el cliente. */
+export async function enviarPorCanal(contactId: string, mensaje: string, canal: Canal) {
   return hl<{ messageId?: string; conversationId?: string }>('/conversations/messages', {
     method: 'POST',
     version: '2021-04-15',
-    body: { type: 'WhatsApp', contactId, message: mensaje },
+    body: { type: TIPO_ENVIO[canal], contactId, message: textoParaCanal(mensaje, canal) },
   });
 }
 

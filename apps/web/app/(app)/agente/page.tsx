@@ -10,7 +10,7 @@ import { InterruptorAgente } from '@/components/agente/InterruptorAgente';
 export const dynamic = 'force-dynamic';
 
 /**
- * Bandeja del agente IA: cada tarjeta es un chat de WhatsApp que espera
+ * Bandeja del agente IA: cada tarjeta es un chat que espera
  * respuesta, con lo que el agente propone decir. Nada sale sin que alguien
  * toque "Enviar".
  */
@@ -32,7 +32,7 @@ export default async function AgentePage() {
           <h1 className="text-title">Agente IA</h1>
           <p className="text-caption text-muted">
             {ajustes?.enabled
-              ? `🟢 Revisando WhatsApp cada 15 segundos${ajustes.autoReply ? ' · responde solo lo simple' : ''}`
+              ? `🟢 Revisando WhatsApp${ajustes.redesActivo ? ', Instagram y Facebook' : ''} cada 15 segundos${ajustes.autoReply ? ' · responde solo lo simple' : ''}`
               : '⚪ Apagado'}
           </p>
         </div>

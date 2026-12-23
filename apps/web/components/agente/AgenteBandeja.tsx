@@ -8,6 +8,7 @@ import {
   type Borrador,
   type PrendaCoincidente,
 } from "@/lib/data/agente";
+import { CANALES } from "@/lib/canales";
 import { BuscadorPrendas } from "./BuscadorPrendas";
 import { createClient } from "@/lib/supabase/client";
 
@@ -118,7 +119,7 @@ export function AgenteBandeja({
           </div>
           <h2 className="text-title">Todo respondido</h2>
           <p className="max-w-xs text-muted">
-            Cuando un cliente escriba por WhatsApp, aquí aparecerá la respuesta
+            Cuando un cliente escriba, aquí aparecerá la respuesta
             que propone el agente para que la apruebes.
           </p>
         </section>
@@ -316,7 +317,14 @@ export function Tarjeta({
       }
     >
       <header className={enChat ? "hidden" : "mb-3 flex items-baseline justify-between gap-3"}>
-        <h2 className="truncate font-semibold">{nombre}</h2>
+        <h2 className="flex min-w-0 items-center gap-2 font-semibold">
+          <span className="truncate">{nombre}</span>
+          {b.canal !== "whatsapp" && (
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-caption font-medium ${CANALES[b.canal].insignia}`}>
+              {CANALES[b.canal].nombre}
+            </span>
+          )}
+        </h2>
         <span className="shrink-0 text-caption text-muted" suppressHydrationWarning>
           {haceCuanto(b.lastInboundAt)}
         </span>
@@ -656,7 +664,7 @@ export function Tarjeta({
             disabled={ocupado !== null || !texto.trim()}
             className="tap flex-1 rounded-[--radius-control] bg-[#25D366] px-4 py-3 text-label font-bold text-white disabled:opacity-40"
           >
-            {ocupado === "enviar" ? "Enviando…" : "Enviar por WhatsApp"}
+            {ocupado === "enviar" ? "Enviando…" : `Enviar por ${CANALES[b.canal].nombre}`}
           </button>
         )}
       </div>

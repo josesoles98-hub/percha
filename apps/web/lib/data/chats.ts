@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { Canal } from '@/lib/canales';
+
 /**
  * Pantalla "Chats" (atajo con el ícono $): WhatsApp liviano a través de la
  * Función Edge `chats`, que es la que habla con HighLevel.
@@ -17,6 +19,8 @@ export interface ChatResumen {
   sinLeer: number;
   /** El agente ya dejó una respuesta lista para este chat. */
   borrador: boolean;
+  /** Falta mientras la función publicada sea la anterior: cuenta como WhatsApp. */
+  canal?: Canal;
 }
 
 export interface MensajeDeChat {
@@ -51,17 +55,18 @@ export function listarChats(supabase: SupabaseClient) {
   return llamar<{ chats: ChatResumen[] }>(supabase, { tipo: 'lista' }).then((r) => r.chats);
 }
 
-export function mensajesDeChat(supabase: SupabaseClient, conversationId: string) {
+export function mensajesDeChat(supabase: SupabaseClient, conversationId: string, canal?: Canal) {
   // `borrador` es la fila de agent_drafts tal cual: se convierte con aBorrador().
   return llamar<{ mensajes: MensajeDeChat[]; borrador: Record<string, unknown> | null }>(supabase, {
     tipo: 'mensajes',
     conversationId,
+    canal,
   });
 }
 
 export function enviarMensaje(
   supabase: SupabaseClient,
-  chat: { id: string; contactId: string },
+  chat: { id: string; contactId: string; canal?: Canal },
   texto: string,
 ) {
   return llamar<{ ok: true }>(supabase, {
@@ -69,6 +74,7 @@ export function enviarMensaje(
     conversationId: chat.id,
     contactId: chat.contactId,
     texto,
+    canal: chat.canal,
   });
 }
 
@@ -80,6 +86,7 @@ export function pedirAlAgente(supabase: SupabaseClient, chat: ChatResumen) {
     contactId: chat.contactId,
     nombre: chat.nombre,
     telefono: chat.telefono,
+    canal: chat.canal,
   });
 }
 

@@ -1,4 +1,5 @@
-// Función Edge: el agente IA de WhatsApp.
+// Función Edge: el agente IA de WhatsApp (y de Instagram y Facebook, si
+// están prendidos en Agente → Ajustes).
 //
 // La llama pg_cron cada minuto (migración 20261125090000). Por cada tienda
 // con el agente activado:
@@ -29,6 +30,7 @@ import {
   type Conversacion,
   type Mensaje,
 } from '../_shared/highlevel.ts';
+import { aCanal, NOMBRE_CANAL, puedeSerFoto, REDES, tipoDeAdjunto, type Canal } from '../_shared/canales.ts';
 import { distancia, huellaDeJpeg } from '../_shared/huella.ts';
 
 const supabase = createClient(
@@ -63,6 +65,8 @@ interface Ajustes {
   hl_location_id: string;
   /** Si está prendido, los mensajes simples salen solos (ver `soloSeguro`). */
   auto_reply: boolean;
+  /** Atender también Instagram y Facebook. Ahí nada sale solo: siempre espera el OK. */
+  redes_activo: boolean;
 }
 
 // ── Lo que Claude debe devolver ────────────────────────────────────────
@@ -176,7 +180,7 @@ function horaLima(fecha = new Date()) {
 function lineaDeMensaje(m: Mensaje) {
   const quien = m.direction === 'inbound' ? 'Cliente' : 'Tienda';
   const adjuntos = m.attachments?.length
-    ? ` [${m.attachments.map((a) => (/\.(ogg|mp3|m4a|opus)$/i.test(a) ? 'audio' : /\.pdf$/i.test(a) ? 'documento' : 'foto')).join(', ')}]`
+    ? ` [${m.attachments.map(tipoDeAdjunto).join(', ')}]`
     : '';
   return `${quien}: ${(m.body ?? '').trim()}${adjuntos}`.trim();
 }
@@ -503,6 +507,7 @@ function aplicarPlantillas(
   textosCliente = '',
   /** Link del catálogo de la tienda, si lo tiene prendido (para ofrecer otras prendas si la pedida ya no está). */
   catalogo: string | null = null,
+  canal: Canal = 'whatsapp',
 ): Propuesta {
   const base: Propuesta = {
     respuesta: d.respuesta.trim(),
@@ -579,7 +584,21 @@ function aplicarPlantillas(
               '',
               'Envíanos la captura del comprobante y te la confirmamos ✨',
             ].join('\n')
-          : 'Aún disponible ✅ ¿Deseas reservar o pago completo?';
+          : canal !== 'whatsapp' && reconocida
+            ? // En Instagram y Facebook casi siempre preguntan el precio: va en la misma respuesta.
+              [
+                'Aún disponible ✅',
+                [
+                  reconocida.size_label ? `Talla ${tallaParaCliente(reconocida.size_label)}` : '',
+                  reconocida.price_cents > 0 ? soles(reconocida.price_cents / 100) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+                `¿Deseas reservar con ${soles(reserva)} o pago completo?`,
+              ]
+                .filter(Boolean)
+                .join('\n')
+            : 'Aún disponible ✅ ¿Deseas reservar o pago completo?';
     return {
       ...base,
       respuesta,
@@ -673,6 +692,7 @@ function bienvenidaDeAnuncio(nombre: string | null | undefined): Propuesta {
 }
 
 async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[]) {
+  const canal = aCanal(conv.canal);
   // Lead nuevo de un anuncio: bienvenida fija, sin gastar en Claude.
   if (esLeadDeAnuncioNuevo(mensajes)) {
     const decision = {
@@ -694,7 +714,7 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
     .slice(-15)
     .filter((m) => m.direction === 'inbound')
     .flatMap((m) => m.attachments ?? [])
-    .filter((a) => /\.(jpe?g)$/i.test(a))
+    .filter((a) => puedeSerFoto(a, canal, /\.jpe?g$/i))
     .slice(-4);
   const prendas = await buscarPrendas(ajustes.model, ajustes.store_id, decision, imagenes, textosCliente, urlsFotosCliente);
   const reconocida = prendas.find((p) => p.elegida);
@@ -706,14 +726,26 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
   const reciente = i >= 0 && Date.now() - new Date(mensajes[i].dateAdded).getTime() < 12 * 3600_000;
   const ultimaDeLaTienda = reciente ? (mensajes[i].body ?? '') : '';
   const catalogo = await linkCatalogo(ajustes.store_id);
-  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '), catalogo);
+  const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '), catalogo, canal);
   propuesta.respuesta = conPromoDelCatalogo(propuesta.respuesta, catalogo);
   return { error: null, decision, prendas, reconocida, propuesta } as const;
+}
+
+/** Lo que cambia cuando el cliente escribe por Instagram o Facebook. */
+function reglasDeRedes(canal: Canal) {
+  return [
+    `ESTE CHAT ES POR ${NOMBRE_CANAL[canal].toUpperCase()}, no por WhatsApp:`,
+    '- La mayoría es gente nueva que vio una publicación y pregunta el precio.',
+    '- Si mandó la foto o captura de UNA prenda y pregunta el precio, la talla o si hay, eso es intencion "disponibilidad" (salvo que la Tienda ya le haya respondido por esa prenda).',
+    '- Si pregunta el precio o pide información SIN foto y no se sabe de qué prenda habla, pídele la captura de la prenda e invítalo al grupo VIP de WhatsApp, donde están todas con precio y talla: ' + LINK_GRUPO_VIP + ' (no repitas el link si la Tienda ya se lo mandó en este chat).',
+    '- No uses *asteriscos* para negritas: aquí se ven como asteriscos.',
+  ].join('\n');
 }
 
 // ── El corazón: redactar un borrador para un chat ──────────────────────
 
 async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[]) {
+  const canal = aCanal(conv.canal);
   const ultimos = mensajes.slice(-15);
   const datosPercha = await datosDePedidos(
     ajustes.store_id,
@@ -727,7 +759,7 @@ async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[
   const fotosNuevas = ultimos
     .slice(idxUltimaTienda + 1)
     .flatMap((m) => m.attachments ?? [])
-    .filter((a) => /\.(jpe?g|png|webp)$/i.test(a))
+    .filter((a) => puedeSerFoto(a, canal, /\.(jpe?g|png|webp)$/i))
     .slice(-2);
 
   const imagenes = (await Promise.all(fotosNuevas.map(fotoEnBase64))).filter(
@@ -755,6 +787,7 @@ async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[
   const texto = [
     `Ahora en Perú es ${horaLima()}.`,
     `Cliente: ${nombre}.`,
+    canal === 'whatsapp' ? '' : reglasDeRedes(canal),
     tallas
       ? `TALLAS EN EL CATÁLOGO AHORA (talla: cuántas prendas): ${tallas}. Una talla que no está en esta lista NO tiene prendas en el catálogo.`
       : '',
@@ -1155,6 +1188,8 @@ async function redactarYGuardar(
   autoEnvio: boolean,
 ): Promise<Record<string, unknown>> {
 
+  const canal = aCanal(conv.canal);
+
   // El cliente volvió a escribir: los borradores viejos de este chat ya no sirven.
   await supabase
     .from('agent_drafts')
@@ -1171,6 +1206,7 @@ async function redactarYGuardar(
     hl_last_message_id: ultimo.id,
     contact_name: conv.fullName || conv.contactName || null,
     phone: conv.phone ?? null,
+    canal,
     last_inbound_at: ultimo.dateAdded,
     transcript: mensajes.slice(-8).map((m) => ({
       de: m.direction === 'inbound' ? 'cliente' : 'tienda',
@@ -1190,7 +1226,7 @@ async function redactarYGuardar(
 
     // Mensaje simple y el agente tiene permiso: se envía ya, sin esperar a la dueña.
     let enviadoSolo = false;
-    if (autoEnvio && ajustes.auto_reply && p.soloSeguro && p.respuesta && !llevaNumerosDePago(p.respuesta)) {
+    if (autoEnvio && canal === 'whatsapp' && ajustes.auto_reply && p.soloSeguro && p.respuesta && !llevaNumerosDePago(p.respuesta)) {
       // Mientras Claude pensaba, alguien pudo responder o el cliente escribir de nuevo.
       const ahoraUltimo = (await mensajesDelChat(conv.id, 3)).at(-1);
       if (ahoraUltimo?.id === ultimo.id) {
@@ -1225,7 +1261,7 @@ async function redactarYGuardar(
       item_matches: prendas,
     });
 
-    const nombre = base.contact_name ?? 'Cliente';
+    const nombre = `${base.contact_name ?? 'Cliente'}${canal === 'whatsapp' ? '' : ` (${NOMBRE_CANAL[canal]})`}`;
     if (enviadoSolo) {
       return { chat: conv.id, ok: true, enviadoSolo: true };
     }
@@ -1246,7 +1282,17 @@ async function redactarYGuardar(
 }
 
 async function revisarTiendaConCandado(ajustes: Ajustes) {
-  const chats = await chatsEsperandoRespuesta(ajustes.hl_location_id, CHATS_A_MIRAR);
+  const deWhatsApp = await chatsEsperandoRespuesta(ajustes.hl_location_id, CHATS_A_MIRAR);
+  // Si Instagram o Facebook fallan, WhatsApp se atiende igual.
+  const deRedes = await Promise.all(
+    (ajustes.redes_activo ? REDES : []).map((canal) =>
+      chatsEsperandoRespuesta(ajustes.hl_location_id, 30, canal).catch((e) => {
+        console.error('No se pudieron leer los chats de', canal, e);
+        return [] as Conversacion[];
+      }),
+    ),
+  );
+  const chats = [...deWhatsApp, ...deRedes.flat()];
   const ahora = Date.now();
   const resultados: Array<Record<string, unknown>> = [];
   let procesados = 0;
@@ -1274,7 +1320,7 @@ async function revisarTiendaConCandado(ajustes: Ajustes) {
     // Ya hay borrador para su último mensaje (margen de 2 s por redondeos).
     if ((ultimoRedactado.get(conv.id) ?? 0) >= conv.lastMessageDate - 2000) continue;
 
-    const mensajes = await mensajesDelChat(conv.id);
+    const mensajes = await mensajesDelChat(conv.id, 20, aCanal(conv.canal));
     const ultimo = mensajes.at(-1);
     // Si lo último es de la tienda, alguien ya respondió (p. ej. desde el celular).
     if (!ultimo || ultimo.direction !== 'inbound') continue;
@@ -1320,7 +1366,7 @@ Deno.serve(async (req) => {
 
   const { data: tiendas } = await supabase
     .from('agent_settings')
-    .select('store_id, cerebro, model, hl_location_id, auto_reply')
+    .select('store_id, cerebro, model, hl_location_id, auto_reply, redes_activo')
     .eq('enabled', true)
     .not('hl_location_id', 'is', null);
 
@@ -1329,9 +1375,9 @@ Deno.serve(async (req) => {
   const cuerpo = await req.json().catch(() => ({}));
   if (typeof cuerpo?.prueba === 'string' && tiendas?.[0]) {
     const t = tiendas[0] as Ajustes;
-    const mensajes = await mensajesDelChat(cuerpo.prueba);
+    const mensajes = await mensajesDelChat(cuerpo.prueba, 20, aCanal(cuerpo.canal));
     const { data: convs } = await supabase.from('agent_drafts').select('phone, contact_name').eq('hl_conversation_id', cuerpo.prueba).limit(1);
-    const conv = { id: cuerpo.prueba, contactId: '', phone: convs?.[0]?.phone ?? null, fullName: convs?.[0]?.contact_name ?? null, lastMessageDate: Date.now() } as Conversacion;
+    const conv = { id: cuerpo.prueba, contactId: '', phone: convs?.[0]?.phone ?? null, fullName: convs?.[0]?.contact_name ?? null, lastMessageDate: Date.now(), canal: aCanal(cuerpo.canal) } as Conversacion;
     const datos = await datosDePedidos(t.store_id, conv.phone ?? null, mensajes.filter((m) => m.direction === 'inbound').map((m) => m.body ?? ''));
     const r = await prepararBorrador(t, conv, mensajes);
     return new Response(
@@ -1343,10 +1389,10 @@ Deno.serve(async (req) => {
   // Pedido desde la pantalla Chats: {"generar": {storeId, conversationId, contactId, nombre, telefono}}
   // redacta YA la respuesta de ese chat y la guarda como borrador (nunca se envía sola).
   if (cuerpo?.generar?.conversationId) {
-    const g = cuerpo.generar as { storeId: string; conversationId: string; contactId: string; nombre?: string; telefono?: string | null };
+    const g = cuerpo.generar as { storeId: string; conversationId: string; contactId: string; nombre?: string; telefono?: string | null; canal?: string };
     const t = (tiendas ?? []).find((x) => x.store_id === g.storeId) as Ajustes | undefined;
     if (!t) return Response.json({ error: 'El agente está apagado para esta tienda' }, { status: 400 });
-    const mensajes = await mensajesDelChat(g.conversationId);
+    const mensajes = await mensajesDelChat(g.conversationId, 20, aCanal(g.canal));
     const ultimo = mensajes.filter((m) => m.direction === 'inbound').at(-1);
     if (!ultimo) return Response.json({ error: 'El cliente aún no escribió nada' }, { status: 400 });
     // Solo un borrador por mensaje: el viejo de este mismo mensaje (descartado, reemplazado
@@ -1363,6 +1409,7 @@ Deno.serve(async (req) => {
       fullName: g.nombre ?? null,
       phone: g.telefono ?? null,
       lastMessageDate: Date.now(),
+      canal: aCanal(g.canal),
     } as Conversacion;
     return Response.json(await redactarYGuardar(t, conv, mensajes, ultimo, false));
   }

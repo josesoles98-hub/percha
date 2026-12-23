@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { aCanal, type Canal } from '@/lib/canales';
+
 /**
  * Agente IA de WhatsApp.
  *
@@ -59,6 +61,8 @@ export interface Borrador {
   error: string | null;
   /** Lo envió el agente solo, sin aprobación. */
   autoSent: boolean;
+  /** Por dónde escribió el cliente: se le responde por ahí. */
+  canal: Canal;
 }
 
 export interface AjustesAgente {
@@ -77,6 +81,8 @@ export interface AjustesAgente {
   promoMinSoles: number;
   /** Envía solo los mensajes simples; lo demás sigue esperando aprobación. */
   autoReply: boolean;
+  /** Atiende también Instagram y Facebook (ahí todo espera aprobación). */
+  redesActivo: boolean;
   /** Agente de comentarios de los anuncios de Meta. */
   comentariosActivo: boolean;
   comentariosReglas: string;
@@ -158,6 +164,7 @@ export function aBorrador(fila: Record<string, unknown>): Borrador {
     finalReply: (fila.final_reply as string | null) ?? null,
     error: (fila.error as string | null) ?? null,
     autoSent: Boolean(fila.auto_sent),
+    canal: aCanal(fila.canal),
   };
 }
 
@@ -208,6 +215,7 @@ export async function getAjustesAgente(
     promoDay: data.promo_day ?? 10,
     promoMinSoles: data.promo_min_soles ?? 25,
     autoReply: data.auto_reply ?? false,
+    redesActivo: data.redes_activo ?? false,
     comentariosActivo: data.comentarios_activo ?? false,
     comentariosReglas: data.comentarios_reglas ?? '',
     metaPageId: data.meta_page_id ?? '',
@@ -236,6 +244,7 @@ export async function guardarAjustesAgente(
     promo_day: Math.min(60, Math.max(1, Math.round(ajustes.promoDay) || 10)),
     promo_min_soles: Math.max(0, Math.round(ajustes.promoMinSoles) || 0),
     auto_reply: ajustes.autoReply,
+    redes_activo: ajustes.redesActivo,
     comentarios_activo: ajustes.comentariosActivo,
     comentarios_reglas: ajustes.comentariosReglas,
     meta_page_id: limpio(ajustes.metaPageId),

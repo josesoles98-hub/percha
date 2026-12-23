@@ -1,7 +1,7 @@
 // Función Edge: lo que pasa cuando la dueña toca un botón en /agente.
 //
-//   enviar   → manda la respuesta (tal cual o corregida) por WhatsApp vía
-//              HighLevel. Si la corrigió, guarda la corrección para que el
+//   enviar   → manda la respuesta (tal cual o corregida) por donde escribió
+//              el cliente (WhatsApp, Instagram o Facebook), vía HighLevel. Si la corrigió, guarda la corrección para que el
 //              agente aprenda.
 //   descartar → el borrador se archiva sin enviar nada.
 //   accion   → ejecuta la acción sugerida en HighLevel:
@@ -18,11 +18,12 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 
 import {
   agregarEtiquetas,
-  enviarWhatsApp,
+  enviarPorCanal,
   llenarCampos,
   mensajesDelChat,
   moverOportunidad,
 } from '../_shared/highlevel.ts';
+import { aCanal } from '../_shared/canales.ts';
 
 const admin = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -176,7 +177,8 @@ Deno.serve(async (req) => {
       // ¿Alguien respondió desde el celular o el cliente volvió a escribir?
       // (Una promo no responde a ningún mensaje: no se comprueba.)
       const esPromo = draft.kind === 'promo';
-      const mensajes = esPromo ? [] : await mensajesDelChat(draft.hl_conversation_id, 5);
+      const canal = aCanal(draft.canal);
+      const mensajes = esPromo ? [] : await mensajesDelChat(draft.hl_conversation_id, 5, canal);
       const ultimo = mensajes.at(-1);
       if (!esPromo && ultimo && ultimo.id !== draft.hl_last_message_id) {
         await admin
@@ -195,7 +197,7 @@ Deno.serve(async (req) => {
       }
 
       try {
-        await enviarWhatsApp(draft.hl_contact_id, texto);
+        await enviarPorCanal(draft.hl_contact_id, texto, canal);
       } catch (e) {
         // WhatsApp no deja escribir libre si el cliente no habló en 24 h.
         if (esPromo) {

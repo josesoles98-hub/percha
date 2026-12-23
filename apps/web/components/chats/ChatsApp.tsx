@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Tarjeta } from "@/components/agente/AgenteBandeja";
+import { CANALES } from "@/lib/canales";
 import { Comentarios } from "@/components/chats/Comentarios";
 import { aBorrador, accionAgente, type Borrador } from "@/lib/data/agente";
 import {
@@ -236,7 +237,14 @@ export function ChatsApp({ storeId }: { storeId: string }) {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-2">
-                  <span className={`truncate text-label ${c.deCliente ? "font-semibold" : ""}`}>{c.nombre}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className={`truncate text-label ${c.deCliente ? "font-semibold" : ""}`}>{c.nombre}</span>
+                    {c.canal && c.canal !== "whatsapp" && (
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] font-medium ${CANALES[c.canal].insignia}`}>
+                        {CANALES[c.canal].nombre}
+                      </span>
+                    )}
+                  </span>
                   <span className={`shrink-0 text-caption ${c.deCliente ? "text-[#16a34a]" : "text-muted"}`}>
                     {hora(c.fecha)}
                   </span>
@@ -297,7 +305,7 @@ function Conversacion({
   };
 
   const cargar = useCallback(() => {
-    mensajesDeChat(supabase, chat.id)
+    mensajesDeChat(supabase, chat.id, chat.canal)
       .then((r) => {
         setMensajes(r.mensajes);
         setBorrador(r.borrador ? aBorrador(r.borrador) : null);
@@ -306,7 +314,7 @@ function Conversacion({
         setError(null);
       })
       .catch((e: Error) => setError(e.message));
-  }, [supabase, chat.id]);
+  }, [supabase, chat.id, chat.canal]);
 
   useCadaRato(cargar, CADA_CHAT_MS);
 
@@ -386,9 +394,15 @@ function Conversacion({
         </button>
         <div className="min-w-0 flex-1 py-2">
           <p className="truncate text-label font-semibold">{chat.nombre}</p>
-          {chat.telefono && <p className="text-caption text-muted">{chat.telefono}</p>}
+          {(chat.telefono || (chat.canal && chat.canal !== "whatsapp")) && (
+            <p className="text-caption text-muted">
+              {[chat.canal && chat.canal !== "whatsapp" ? CANALES[chat.canal].nombre : "", chat.telefono]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
         </div>
-        {chat.telefono && (
+        {chat.telefono && (chat.canal ?? "whatsapp") === "whatsapp" && (
           <a
             href={`https://wa.me/${chat.telefono.replace(/\D/g, "")}`}
             className="tap shrink-0 rounded-full border border-line px-3 py-1.5 text-caption"

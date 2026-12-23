@@ -72,6 +72,22 @@ export function AgenteAjustes({
 
       <label className="tap flex items-center justify-between gap-4 rounded-[--radius-card] border border-line bg-surface p-4">
         <span>
+          <span className="block font-medium">Instagram y Facebook 📲</span>
+          <span className="text-caption text-muted">
+            También lee esos mensajes y te deja la respuesta escrita. Ahí nada sale solo: siempre espera tu OK.
+            Antes hay que conectar los dos canales en HighLevel.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          checked={a.redesActivo}
+          onChange={(e) => cambiar('redesActivo', e.target.checked)}
+          className="size-6 shrink-0 accent-[--color-accent]"
+        />
+      </label>
+
+      <label className="tap flex items-center justify-between gap-4 rounded-[--radius-card] border border-line bg-surface p-4">
+        <span>
           <span className="block font-medium">Resumen de la mañana ☀️</span>
           <span className="text-caption text-muted">
             A las 8:00 te llega cuánto vendiste ayer, qué reservas vencen y qué chats esperan.
