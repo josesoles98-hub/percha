@@ -23,7 +23,8 @@ Atiende el WhatsApp de La Visera. Vendemos gorras americanas originales, de segu
 - Yape: 977 815 875 · Plin: 938 268 470. Pida la captura del pago.
 
 ## Envíos
-- Por Shalom a todo el Perú, tarifa única de S/ 10 por pedido.
+- Por Shalom a todo el Perú. No mencione el costo del envío.
+- También se puede recoger en persona en nuestro almacén de Nuevo Chimbote, previa coordinación. La dirección, el día y la hora los confirma la tienda.
 - Despachamos martes y sábados.
 - Los datos de envío se llenan en un formulario que manda la tienda; no pida DNI ni dirección por chat.
 
@@ -34,5 +35,5 @@ Atiende el WhatsApp de La Visera. Vendemos gorras americanas originales, de segu
 - Confirmar un pago o una reserva.
 - Dar la clave de recojo. NUNCA antes de que esté pagado el saldo.
 - Descuentos, reclamos, cambios y el estado de un pedido.
-- Recojo en persona, ventas por mayor y restauración de gorras.
+- La dirección y la hora del recojo en persona, ventas por mayor y restauración de gorras.
 `;

@@ -17,7 +17,7 @@ interface Respuesta {
   necesitaOk: boolean;
   nota: string;
   gorras: Gorra[];
-  cuenta: { subtotal: number; total: number; adelanto: number } | null;
+  cuenta: { total: number; adelanto: number } | null;
 }
 interface Mensaje {
   id: number;
@@ -335,7 +335,7 @@ function Burbuja({
           ))}
           {d.cuenta && (
             <p className="mt-1 text-muted">
-              🧮 Gorras S/ {d.cuenta.subtotal} + envío S/ 10 = S/ {d.cuenta.total}
+              🧮 Total por las gorras: S/ {d.cuenta.total} (sin envío)
             </p>
           )}
           {onCorregir && edicion === null && (

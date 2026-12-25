@@ -23,7 +23,6 @@ const LA_VISERA = '1340f427-4aa8-42b1-81f0-f1b5691c6e1a';
 const WEB = 'https://laviserape.com';
 /** La promo 2x99 se apaga sola después de esta fecha (Lima). */
 const PROMO_HASTA = '2026-12-31';
-const ENVIO = 10;
 const ADELANTO = 10;
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -104,9 +103,9 @@ function cuenta(gorras: Gorra[]) {
   const pares = Math.floor(promo.length / 2);
   const enPar = new Set(promo.slice(0, pares * 2));
   const sueltas = gorras.filter((g) => !enPar.has(g)).reduce((s, g) => s + g.precio, 0);
-  const subtotal = pares * 99 + sueltas;
+  const total = pares * 99 + sueltas;
   const adelanto = ADELANTO * gorras.length;
-  return { subtotal, total: subtotal + ENVIO, adelanto };
+  return { total, adelanto };
 }
 
 // ── Lo que devuelve la IA ──────────────────────────────────────────────
@@ -152,6 +151,7 @@ Reglas fijas (mandan sobre todo lo demás):
 - Al nombrar una gorra concreta pon su precio y su link (${WEB}/products/IDENTIFICADOR).
 - Las gorras de talla niño, avísalo siempre.
 - Nunca afirmes que recibiste un pago, que algo quedó separado o que un pedido salió o llegó. Eso lo confirma la tienda.
+- Nunca digas cuánto cuesta el envío, ni que es gratis, ni lo sumes al total. Si lo preguntan, di que se lo confirman según su ciudad (pregúntala si no la dijo) y marca necesita_ok.
 - Nunca des ni inventes una clave de recojo.
 - Pasa los números de Yape y Plin solo cuando el cliente ya dijo QUÉ gorra quiere y CÓMO quiere comprar.
 - Si el cliente manda una foto, busca cuál de la lista es por marca, color y diseño. Si no estás seguro, pregunta.
@@ -247,15 +247,19 @@ async function probar(mensajes: MensajePrueba[]) {
   if (/977\s*815\s*875|938\s*268\s*470/.test(d.respuesta)) motivos.push('Lleva tus números de pago: confirma que la gorra sigue libre.');
   if (fotos.length && elegidas.length) motivos.push('La reconoció por foto: confirma que es esa.');
 
+  // El dueño no quiere que se diga cuánto cuesta el envío (25/12/2026).
+  const costoDeEnvio = /(env[ií]o|shalom)[^.\n]{0,40}(S\/|soles|gratis)|(S\/\.?\s*\d+|soles|gratis)[^.\n]{0,15}\benv[ií]o/i;
+  if (costoDeEnvio.test(d.respuesta)) motivos.push('⚠️ Parece que menciona el costo del envío: quítalo.');
+
   const handles = new Set(gorras.map((g) => g.handle));
   const linkMalo = [...d.respuesta.matchAll(/\/products\/([a-z0-9-]+)/gi)].some((m) => !handles.has(m[1]!.toLowerCase()));
   if (linkMalo) motivos.push('⚠️ Puso un link que no existe.');
 
   // Cualquier monto que no salga de la web, de las reglas o de la cuenta se avisa.
-  const conocidos = new Set<number>([ENVIO, ADELANTO, ...gorras.map((g) => g.precio)]);
+  const conocidos = new Set<number>([ADELANTO, ...gorras.map((g) => g.precio)]);
   if (promoVigente) conocidos.add(99);
   if (c) {
-    for (const n of [c.subtotal, c.total, c.adelanto, c.subtotal - c.adelanto, c.total - c.adelanto]) conocidos.add(n);
+    for (const n of [c.total, c.adelanto, c.total - c.adelanto]) conocidos.add(n);
   }
   const raros = [...d.respuesta.matchAll(/S\/\.?\s*(\d+(?:\.\d{1,2})?)/g)].map((m) => Number(m[1])).filter((n) => !conocidos.has(n));
   if (raros.length) motivos.push(`⚠️ Revisa el monto: S/ ${[...new Set(raros)].join(', S/ ')}.`);
