@@ -41,7 +41,11 @@ export default async function MasPage() {
         <Fila href="/reservas" icono="📲" etiqueta="Reservas por pagar (recordar)" />
         <Fila href="/vencidas" icono="⏰" etiqueta="Reservas vencidas (¿pagó?)" />
         <Fila href="/registro" icono="🏷️" etiqueta="Registro (subir fotos con sticker)" />
-        <Fila href="/agente" icono="🤖" etiqueta="Agente IA (WhatsApp)" />
+        {temaDeTienda(membresia.storeId) === 'visera' ? (
+          <Fila href="/agente/practica" icono="🤖" etiqueta="Bot de mensajes (modo prueba)" />
+        ) : (
+          <Fila href="/agente" icono="🤖" etiqueta="Agente IA (WhatsApp)" />
+        )}
         {membresia.role === 'owner' && <Fila href="/ganancias" icono="💰" etiqueta="Ganancias" />}
         {membresia.role === 'owner' && <Fila href="/anuncios" icono="📣" etiqueta="Anuncios vs ventas" />}
         {membresia.role === 'owner' && (
