@@ -37,7 +37,17 @@ async function hl<T>(
 
   if (!res.ok) {
     const texto = await res.text().catch(() => '');
-    throw new HighLevelError(`HighLevel ${res.status} en ${path}: ${texto.slice(0, 300)}`, res.status);
+    // En un 429 se anotan los contadores de HighLevel: si se acabó el cupo
+    // del día (daily) o si fueron demasiadas seguidas (ventana de 10 s).
+    const cupo =
+      res.status === 429
+        ? ' [' +
+          ['x-ratelimit-daily-remaining', 'x-ratelimit-limit-daily', 'x-ratelimit-remaining', 'x-ratelimit-max', 'x-ratelimit-interval-milliseconds', 'retry-after']
+            .map((h) => `${h.replace('x-ratelimit-', '')}=${res.headers.get(h) ?? '-'}`)
+            .join(' ') +
+          ']'
+        : '';
+    throw new HighLevelError(`HighLevel ${res.status} en ${path}: ${texto.slice(0, 300)}${cupo}`, res.status);
   }
   return (await res.json()) as T;
 }
