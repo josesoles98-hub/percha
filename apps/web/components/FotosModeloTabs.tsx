@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetState
 import { TIPOS_PRENDA } from '@/lib/data/agente';
 import { firmarFotos } from '@/lib/data/inventory';
 import { urlMediana } from '@/lib/fotos';
-import { guardarFotoDeModelo } from '@/lib/photos/foto-modelo';
+import { guardarFotoDeModelo, leerBancoDeModelos, miniaturaDeModelo } from '@/lib/photos/foto-modelo';
 import { aJpeg, prepararFotoHd, selloDeSubida } from '@/lib/photos/prepare';
 import { createClient } from '@/lib/supabase/client';
 
@@ -304,10 +304,10 @@ function Elegir({
     try {
       const supabase = createClient();
       // Sin personas en el banco la tanda fallaría entera: se avisa antes.
+      const banco = await leerBancoDeModelos(supabase, storeId);
       for (const g of ['dama', 'varon'] as const) {
         if (!elegidas.some((p) => (p.genero === 'dama' ? 'dama' : 'varon') === g)) continue;
-        const { data } = await supabase.storage.from('item-photos').list(`${storeId}/_modelos/${g}`, { limit: 5 });
-        if (!(data ?? []).some((f) => f.id)) {
+        if (!banco.some((m) => m.genero === g)) {
           mostrar(`Primero sube fotos de ${g === 'dama' ? 'mujeres' : 'hombres'} en «Modelos»`);
           return;
         }
@@ -604,26 +604,26 @@ function Banco({ storeId }: { storeId: string }) {
   const leer = useCallback(
     async (g: Genero) => {
       const supabase = createClient();
-      const carpeta = `${storeId}/_modelos/${g}`;
-      const { data } = await supabase.storage
-        .from('item-photos')
-        .list(carpeta, { limit: 500, sortBy: { column: 'created_at', order: 'desc' } });
-      const rutas = (data ?? []).filter((f) => f.id).map((f) => `${carpeta}/${f.name}`);
-      const urls = await firmarFotos(supabase, rutas);
-      return rutas.map((path) => ({ path, url: urls.get(path) ?? null }));
+      const rutas = (await leerBancoDeModelos(supabase, storeId)).filter((m) => m.genero === g).map((m) => m.path);
+      // Van chiquitas: las originales pesan medio mega cada una.
+      return Promise.all(rutas.map(async (path) => ({ path, url: await miniaturaDeModelo(supabase, path) })));
     },
     [storeId],
   );
 
   useEffect(() => {
     let vigente = true;
-    void leer(genero).then((l) => {
-      if (vigente) setFotos(l);
-    });
+    void leer(genero)
+      .then((l) => {
+        if (vigente) setFotos(l);
+      })
+      .catch(() => {
+        if (vigente) mostrar('No se pudieron cargar los modelos. Vuelve a entrar.');
+      });
     return () => {
       vigente = false;
     };
-  }, [genero, leer]);
+  }, [genero, leer, mostrar]);
 
   const subir = async (archivos: File[]) => {
     if (archivos.length === 0) return;
@@ -644,7 +644,9 @@ function Banco({ storeId }: { storeId: string }) {
       setSubiendo({ van: i + 1, total: archivos.length });
     }
     setSubiendo(null);
-    setFotos(await leer(genero));
+    await leer(genero)
+      .then(setFotos)
+      .catch(() => undefined);
     mostrar(fallaron ? `${fallaron} no se pudieron subir` : '✓ Modelos guardados');
   };
 

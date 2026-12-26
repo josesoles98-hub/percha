@@ -11,7 +11,7 @@ import {
   prepararFotoHd,
   selloDeSubida,
 } from '@/lib/photos/prepare';
-import { guardarFotoDeModelo } from '@/lib/photos/foto-modelo';
+import { guardarFotoDeModelo, leerBancoDeModelos, miniaturaDeModelo } from '@/lib/photos/foto-modelo';
 import { createClient } from '@/lib/supabase/client';
 
 import { useToast, vibrar } from './Toast';
@@ -270,16 +270,30 @@ export function FotosDeModelo({
     } catch {
       /* sin modelos guardados */
     }
-    if (rutas.length === 0) return;
-    void firmarFotos(createClient(), rutas, 24 * 3600).then((urls) => {
-      setModelos(rutas.map((path) => ({ path, url: urls.get(path) ?? null })));
+    void (async () => {
+      const supabase = createClient();
+      const urls = await firmarFotos(supabase, rutas, 24 * 3600);
+      const recientes = rutas.map((path) => ({ path, url: urls.get(path) ?? null }));
+      setModelos(recientes);
       setModelo((elegido) => elegido ?? rutas[0] ?? null);
-    });
+      // 26/12: también las del banco; antes, en un equipo nuevo no salía ninguna.
+      const banco = await leerBancoDeModelos(supabase, storeId).catch(() => []);
+      const delBanco = await Promise.all(
+        banco
+          .filter((m) => !rutas.includes(m.path))
+          .map(async (m) => ({ path: m.path, url: await miniaturaDeModelo(supabase, m.path) })),
+      );
+      setModelos((previa) => [...previa, ...delBanco.filter((m) => !previa.some((p) => p.path === m.path))]);
+      setModelo((elegido) => elegido ?? delBanco[0]?.path ?? null);
+    })();
   }, [storeId]);
 
   const recordarModelos = (lista: Array<{ path: string; url: string | null }>) => {
     try {
-      localStorage.setItem(claveModelos(storeId), JSON.stringify(lista.map((m) => m.path)));
+      localStorage.setItem(claveModelos(storeId), JSON.stringify(
+          // Las del banco ya viven en la base: aquí solo las recientes de este equipo.
+          lista.map((m) => m.path).filter((r) => !/_modelos\/(dama|varon)\//.test(r)).slice(0, MAX_MODELOS),
+        ));
     } catch {
       /* el navegador no deja guardar: igual sirve mientras siga abierta */
     }
@@ -299,7 +313,7 @@ export function FotosDeModelo({
         .upload(path, hd.blob, { contentType: 'image/jpeg' });
       if (error) throw error;
       const url = (await firmarFotos(supabase, [path], 24 * 3600)).get(path) ?? null;
-      const nuevos = [{ path, url }, ...modelos.filter((m) => m.path !== path)].slice(0, MAX_MODELOS);
+      const nuevos = [{ path, url }, ...modelos.filter((m) => m.path !== path)];
       setModelos(nuevos);
       setModelo(path);
       recordarModelos(nuevos);

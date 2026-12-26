@@ -43,3 +43,25 @@ export async function guardarFotoDeModelo(
   });
   if (error) throw error;
 }
+
+export interface ModeloDelBanco {
+  genero: 'dama' | 'varon';
+  path: string;
+}
+
+/**
+ * Las personas del banco, las nuevas primero. Va por RPC y no con
+ * `storage.list()`, que falla en este bucket (ver 20261226180000_modelos_banco.sql).
+ */
+export async function leerBancoDeModelos(supabase: SupabaseClient, storeId: string): Promise<ModeloDelBanco[]> {
+  const { data, error } = await supabase.rpc('modelos_banco', { p_store: storeId });
+  if (error) throw error;
+  return (data ?? []) as ModeloDelBanco[];
+}
+
+export async function miniaturaDeModelo(supabase: SupabaseClient, path: string): Promise<string | null> {
+  const { data } = await supabase.storage
+    .from('item-photos')
+    .createSignedUrl(path, 24 * 3600, { transform: { width: 270, height: 360, resize: 'cover', quality: 70 } });
+  return data?.signedUrl ?? null;
+}
