@@ -42,18 +42,84 @@ const COMUN =
   'keeping its exact color, pattern, print, embroidery, length and proportions. ' +
   'Copy every logo and printed word exactly as in its reference; never invent or add logos, brand names or lettering that are not in the references, ' +
   'and leave small neck labels plain rather than writing made-up text. ' +
-  'No other clothing, no text overlays, no watermark, no people. Natural daylight, soft realistic shadows, real fabric texture and folds. ';
+  'No other clothing, no text overlays, no watermark, no people. Realistic shadows, real fabric texture and folds. ';
 
-const ESTILO: Record<Fila['estilo'], string> = {
-  circulo:
-    'Arrange the garments in a tight circular cluster on a smooth grey concrete floor, overlapping slightly, folded so that chest logos and prints face up. ' +
-    'In the empty center and around them place a few unbranded props: white wired earphones, silver rings and a thin chain necklace, black sunglasses. ' +
-    'Soft even daylight from above.',
-  cuadricula:
-    'Lay the garments out separately in a loose, organized grid on a raw grey concrete floor: tops and jackets folded neatly with logos visible, ' +
-    'jeans and pants folded showing their back patch. Between them place a few unbranded props: a brown leather belt, an old film camera, ' +
-    'wooden hangers, a black leather wallet.',
+// 26/12: «todas las fotos tienen que verse diferentes». Cada estilo guarda su
+// idea (deportivo en montón / marcas ordenadas) pero el fondo, el acomodo, los
+// accesorios y la luz van rotando: con listas de largo 5, 4, 3 y 3 no se
+// repite la misma combinación en 60 fotos, y dos seguidas nunca comparten nada.
+interface Variantes {
+  fondo: string[];
+  acomodo: string[];
+  accesorios: string[];
+  luz: string[];
+}
+
+const ESTILO: Record<Fila['estilo'], Variantes> = {
+  circulo: {
+    fondo: [
+      'a smooth grey concrete floor',
+      'dark weathered asphalt',
+      'a pale polished concrete floor with fine hairline cracks',
+      'an outdoor basketball court surface with part of a painted white line',
+      'black rubber gym flooring',
+    ],
+    acomodo: [
+      'in a tight circular cluster, overlapping slightly',
+      'in a spiral that starts at the center and winds outward',
+      'in two loose concentric rings with an empty center',
+      'in a dense heap that bursts outward from the center, sleeves spread',
+    ],
+    accesorios: [
+      'white wired earphones, silver rings and a thin chain necklace, black sunglasses',
+      'a worn plain orange basketball, a pair of plain white socks, a set of keys',
+      'a plain steel water bottle, over-ear headphones, a plain black wristband',
+    ],
+    luz: [
+      'Soft even daylight from above.',
+      'Hard late-afternoon sun casting long crisp shadows.',
+      'Cool overcast light with gentle shadows.',
+    ],
+  },
+  cuadricula: {
+    fondo: [
+      'a raw grey concrete floor',
+      'a warm light-oak wooden floor',
+      'a wrinkled off-white linen sheet',
+      'dark slate stone tiles',
+      'a faded vintage Persian rug',
+    ],
+    acomodo: [
+      'separately in a loose, organized grid',
+      'in neat straight rows with equal spacing',
+      'in two staggered columns, slightly overlapping like a collage',
+      'around one hero jacket placed big in the center, the rest framing it',
+    ],
+    accesorios: [
+      'a brown leather belt, an old film camera, wooden hangers, a black leather wallet',
+      'a vintage steel wristwatch, aviator sunglasses, brass keys, a leather cardholder',
+      'a dried olive branch, a ceramic coffee mug, a fabric measuring tape',
+    ],
+    luz: [
+      'Natural window light from one side with soft shadows.',
+      'Bright even daylight from above.',
+      'Warm golden-hour sun with long soft shadows.',
+    ],
+  },
 };
+
+function escena(estilo: Fila['estilo'], n: number): string {
+  const v = ESTILO[estilo];
+  const elegir = (lista: string[]) => lista[n % lista.length];
+  const doblado =
+    estilo === 'circulo'
+      ? 'folded so that chest logos and prints face up'
+      : 'tops and jackets folded neatly with logos visible, jeans and pants folded showing their back patch';
+  return (
+    `Arrange the garments ${elegir(v.acomodo)} on ${elegir(v.fondo)}, ${doblado}. ` +
+    `Between them place a few unbranded props: ${elegir(v.accesorios)}. ${elegir(v.luz)}`
+  );
+}
 
 const cambiar = (id: string, cambios: Record<string, unknown>) =>
   admin
@@ -82,9 +148,17 @@ async function procesar(fila: Fila): Promise<string> {
     const urls = (firmadas ?? []).map((f) => f.signedUrl).filter(Boolean);
     if (urls.length !== rutas.length) throw new Error('No pude leer alguna de las fotos');
 
+    // Cuántas fotos de este estilo se hicieron antes: decide la escena.
+    const { count } = await admin
+      .from('montones')
+      .select('id', { count: 'exact', head: true })
+      .eq('store_id', fila.store_id)
+      .eq('estilo', fila.estilo)
+      .neq('id', fila.id);
+
     const url = await generarConRespaldo(
       {
-        prompt: `${COMUN}There are exactly ${urls.length} garments. ${ESTILO[fila.estilo]}`,
+        prompt: `${COMUN}There are exactly ${urls.length} garments. ${escena(fila.estilo, count ?? 0)}`,
         image_input: urls,
         aspect_ratio: '4:5',
         output_format: 'jpg',

@@ -62,8 +62,8 @@ export function marcaDe(nombre: string | null | undefined): Marca | null {
 }
 
 export const ESTILOS: Record<Estilo, { titulo: string; detalle: string; emoji: string }> = {
-  circulo: { titulo: 'Círculo deportivo', detalle: 'Nike, Adidas, Champion, Under Armour… en círculo sobre cemento', emoji: '⭕' },
-  cuadricula: { titulo: 'Cuadrícula de marcas', detalle: 'North Face, Columbia, Ralph Lauren, Tommy, Levi’s… ordenadas sobre cemento', emoji: '🔲' },
+  circulo: { titulo: 'Montón deportivo', detalle: 'Nike, Adidas, Champion, Under Armour… cada foto con otro fondo, acomodo y luz', emoji: '⭕' },
+  cuadricula: { titulo: 'Marcas ordenadas', detalle: 'North Face, Columbia, Ralph Lauren, Tommy, Levi’s… cada foto con otro fondo, acomodo y luz', emoji: '🔲' },
 };
 
 /** Cuántas prendas lleva cada foto (como los ejemplos que le gustaron). */
