@@ -345,9 +345,7 @@ export function InstagramPanel({ storeId }: { storeId: string }) {
           storeId={storeId}
           prendas={prendas}
           montones={montones}
-          publicaciones={publicaciones}
           refrescarMontones={async () => setMontones(await leerMontones())}
-          refrescarPublicaciones={async () => setPublicaciones(await leerPublicaciones())}
         />
       ) : (
         <PublicarSolo
@@ -367,16 +365,12 @@ function Montones({
   storeId,
   prendas,
   montones,
-  publicaciones,
   refrescarMontones,
-  refrescarPublicaciones,
 }: {
   storeId: string;
   prendas: Prenda[];
   montones: Monton[];
-  publicaciones: Publicacion[];
   refrescarMontones: () => Promise<void>;
-  refrescarPublicaciones: () => Promise<void>;
 }) {
   const { mostrar } = useToast();
   const vacio: Armado = { elegidas: [], resto: [], nuevas: 0, desde: 0, cargando: true };
@@ -479,10 +473,6 @@ function Montones({
     };
   }, [rutas, urls]);
 
-  const publicadas = useMemo(
-    () => new Map(publicaciones.filter((p) => p.monton_id).map((p) => [p.monton_id as string, p])),
-    [publicaciones],
-  );
 
   return (
     <>
@@ -560,9 +550,7 @@ function Montones({
             storeId={storeId}
             monton={m}
             url={m.resultado_path ? (urls.get(m.resultado_path) ?? null) : null}
-            publicada={publicadas.get(m.id) ?? null}
             refrescar={refrescarMontones}
-            refrescarPublicaciones={refrescarPublicaciones}
           />
         ))}
       </div>
@@ -574,21 +562,15 @@ function TarjetaMonton({
   storeId,
   monton: m,
   url,
-  publicada,
   refrescar,
-  refrescarPublicaciones,
 }: {
   storeId: string;
   monton: Monton;
   url: string | null;
-  publicada: Publicacion | null;
   refrescar: () => Promise<void>;
-  refrescarPublicaciones: () => Promise<void>;
 }) {
   const { mostrar } = useToast();
   const [ocupado, setOcupado] = useState(false);
-  const [texto, setTexto] = useState(PIE_POR_DEFECTO);
-  const [confirmar, setConfirmar] = useState(false);
 
   const cambiar = async (cambios: Record<string, unknown>) => {
     setOcupado(true);
@@ -623,46 +605,6 @@ function TarjetaMonton({
     setOcupado(false);
     if (error) mostrar(error.message);
     await refrescar();
-  };
-
-  const guardar = async () => {
-    if (!url) return;
-    try {
-      const blob = await (await fetch(url)).blob();
-      const archivo = new File([blob], `monton-${m.estilo}-${m.created_at.slice(0, 10)}.jpg`, { type: 'image/jpeg' });
-      if (navigator.canShare?.({ files: [archivo] })) {
-        await navigator.share({ files: [archivo] });
-        return;
-      }
-      const enlace = document.createElement('a');
-      enlace.href = URL.createObjectURL(archivo);
-      enlace.download = archivo.name;
-      enlace.click();
-      setTimeout(() => URL.revokeObjectURL(enlace.href), 10_000);
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') return;
-      mostrar('No se pudo guardar la foto');
-    }
-  };
-
-  const subir = async () => {
-    if (!confirmar) {
-      setConfirmar(true);
-      return;
-    }
-    setConfirmar(false);
-    setOcupado(true);
-    const { data, error } = await createClient().functions.invoke('instagram-publicar', {
-      body: { accion: 'monton', storeId, montonId: m.id, texto },
-    });
-    setOcupado(false);
-    const r = data as { ok?: boolean; motivo?: string; error?: string } | null;
-    if (error || !r?.ok) mostrar(r?.motivo ?? r?.error ?? 'No se pudo publicar');
-    else {
-      vibrar();
-      mostrar('📤 Subida a Instagram');
-    }
-    await refrescarPublicaciones();
   };
 
   const haciendo = m.estado === 'en_cola' || m.estado === 'generando';
@@ -707,45 +649,199 @@ function TarjetaMonton({
         )}
         {m.estado === 'aprobada' && (
           <>
-            <p className="mt-1 text-caption font-medium">✅ Aprobada</p>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              <button type="button" onClick={() => void guardar()} className="tap rounded-[--radius-control] border border-line bg-bg py-2 text-caption">
-                ⬇️ Guardar en el celular
-              </button>
-              <button type="button" disabled={ocupado} onClick={() => void otraVez()} className="tap rounded-[--radius-control] border border-line bg-bg py-2 text-caption disabled:opacity-50">
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <p className="text-caption font-medium">✅ Aprobada</p>
+              <button type="button" disabled={ocupado} onClick={() => void otraVez()} className="tap rounded-full border border-line bg-bg px-3 py-1 text-caption disabled:opacity-50">
                 🔁 Otra versión
               </button>
             </div>
-            {publicada ? (
-              <p className="mt-2 text-caption">
-                {publicada.estado === 'publicada' ? '📤 Ya está en Instagram' : publicada.estado === 'error' ? `⚠️ ${publicada.error ?? 'No se pudo subir'}` : 'Subiendo…'}
-              </p>
-            ) : (
-              <div className="mt-3">
-                <label htmlFor={`texto-${m.id}`} className="text-caption text-muted">
-                  Texto para Instagram
-                </label>
-                <textarea
-                  id={`texto-${m.id}`}
-                  value={texto}
-                  onChange={(e) => setTexto(e.target.value)}
-                  rows={2}
-                  className="mt-1 w-full rounded-[--radius-control] border border-line bg-bg p-2 text-[16px]"
-                />
-                <button
-                  type="button"
-                  disabled={ocupado || !texto.trim()}
-                  onClick={() => void subir()}
-                  className="tap mt-1.5 w-full rounded-[--radius-control] bg-accent py-2.5 text-label font-semibold text-accent-ink disabled:opacity-50"
-                >
-                  {confirmar ? '¿Seguro? Toca otra vez para subir' : '📤 Subir a Instagram'}
-                </button>
-              </div>
-            )}
+            <CarruselMonton monton={m} url={url} />
           </>
         )}
       </div>
     </article>
+  );
+}
+
+// ── Carrusel con música ──────────────────────────────────────────────────
+
+/** Instagram acepta hasta 20 fotos: 1 montón + 4 prendas × 4 fotos = 17. */
+const PRENDAS_CARRUSEL = 4;
+const FOTOS_POR_PRENDA = 4;
+
+interface PrendaCarrusel {
+  id: string;
+  code: string;
+  marca: string;
+  disponible: boolean;
+  /** En orden: la de modelo primero y luego las generales. */
+  fotos: Array<{ ruta: string; thumb: string | null }>;
+}
+
+/**
+ * Tras la foto montón van 3–4 prendas de esa misma foto (las que tienen foto
+ * de modelo): modelo + fotos generales de cada una. Se guardan en el celular
+ * en orden y él las sube desde Instagram para ponerles música (por la API no
+ * se puede agregar música).
+ */
+function CarruselMonton({ monton: m, url }: { monton: Monton; url: string | null }) {
+  const { mostrar } = useToast();
+  const [prendas, setPrendas] = useState<PrendaCarrusel[] | null>(null);
+  const [elegidas, setElegidas] = useState<string[]>([]);
+  const [archivos, setArchivos] = useState<File[] | null>(null);
+  const [preparando, setPreparando] = useState(false);
+  const [guardadas, setGuardadas] = useState(false);
+  const ids = m.item_ids.join(',');
+
+  useEffect(() => {
+    let vivo = true;
+    void (async () => {
+      const orden = ids.split(',');
+      const { data, error } = await createClient()
+        .from('items')
+        .select('id, code, status, brands(name), item_photos(position, storage_path, hd_path, thumb_path, status)')
+        .in('id', orden)
+        .eq('con_modelo', true)
+        .is('deleted_at', null);
+      if (!vivo) return;
+      if (error) {
+        mostrar(error.message);
+        setPrendas([]);
+        return;
+      }
+      const lista: PrendaCarrusel[] = (data ?? [])
+        .map((it) => ({
+          id: it.id as string,
+          code: it.code as string,
+          marca: marcaDe((it.brands as unknown as { name: string } | null)?.name)?.nombre ?? '',
+          disponible: it.status === 'available',
+          fotos: ((it.item_photos ?? []) as Array<{ position: number; storage_path: string | null; hd_path: string | null; thumb_path: string | null; status: string }>)
+            .filter((f) => f.status !== 'failed' && (f.hd_path || f.storage_path))
+            .sort((a, b) => a.position - b.position)
+            // 1280 px alcanza (Instagram publica a 1080) y baja mucho más rápido que la HD.
+            .map((f) => ({ ruta: (f.storage_path ?? f.hd_path) as string, thumb: f.thumb_path && f.thumb_path !== 'x' ? f.thumb_path : null })),
+        }))
+        .filter((p) => p.fotos.length >= 2)
+        // Primero las que todavía se pueden vender; luego en el orden del montón.
+        .sort((a, b) => Number(b.disponible) - Number(a.disponible) || orden.indexOf(a.id) - orden.indexOf(b.id));
+      setPrendas(lista);
+      setElegidas(lista.slice(0, PRENDAS_CARRUSEL).map((p) => p.id));
+    })();
+    return () => {
+      vivo = false;
+    };
+  }, [ids, mostrar]);
+
+  const alternar = (id: string) => {
+    setArchivos(null);
+    setGuardadas(false);
+    setElegidas((e) => {
+      if (e.includes(id)) return e.filter((x) => x !== id);
+      if (e.length >= PRENDAS_CARRUSEL) {
+        mostrar(`Máximo ${PRENDAS_CARRUSEL} prendas`);
+        return e;
+      }
+      return [...e, id];
+    });
+  };
+
+  const elegidasEnOrden = (prendas ?? []).filter((p) => elegidas.includes(p.id));
+  const total = 1 + elegidasEnOrden.reduce((n, p) => n + Math.min(p.fotos.length, FOTOS_POR_PRENDA), 0);
+
+  // Se bajan antes, en un toque aparte: el iPhone solo deja guardar si el
+  // botón de compartir se toca justo antes (sin esperas de por medio).
+  const preparar = async () => {
+    if (!url) return;
+    setPreparando(true);
+    try {
+      const rutas = elegidasEnOrden.flatMap((p) => p.fotos.slice(0, FOTOS_POR_PRENDA).map((f) => f.ruta));
+      const firmadas = await firmarFotos(createClient(), rutas, 900);
+      const urls = [url, ...rutas.map((r) => firmadas.get(r)).filter((u): u is string => Boolean(u))];
+      const blobs = await Promise.all(
+        urls.map(async (u) => {
+          const r = await fetch(u);
+          if (!r.ok) throw new Error(String(r.status));
+          return r.blob();
+        }),
+      );
+      const dia = m.created_at.slice(0, 10);
+      setArchivos(blobs.map((b, i) => new File([b], `carrusel-${dia}-${String(i + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' })));
+    } catch {
+      mostrar('No se pudieron bajar las fotos');
+    } finally {
+      setPreparando(false);
+    }
+  };
+
+  const guardar = async () => {
+    if (!archivos) return;
+    try {
+      if (navigator.canShare?.({ files: archivos })) {
+        await navigator.share({ files: archivos });
+      } else {
+        for (const archivo of archivos) {
+          const enlace = document.createElement('a');
+          enlace.href = URL.createObjectURL(archivo);
+          enlace.download = archivo.name;
+          enlace.click();
+          setTimeout(() => URL.revokeObjectURL(enlace.href), 10_000);
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      vibrar();
+      setGuardadas(true);
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return;
+      mostrar('No se pudieron guardar las fotos');
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-[--radius-control] border border-line bg-bg p-2.5">
+      <p className="text-label font-semibold">🎵 Carrusel para subir con música</p>
+      <p className="text-caption text-muted">
+        Foto montón y luego {PRENDAS_CARRUSEL} prendas de la foto: modelo + fotos generales de cada una. Toca para quitar o poner.
+      </p>
+      {prendas === null ? (
+        <p className="py-3 text-caption text-muted">Buscando prendas con foto de modelo…</p>
+      ) : prendas.length === 0 ? (
+        <p className="py-3 text-caption text-muted">Ninguna prenda de esta foto tiene foto de modelo: se guarda solo la foto montón.</p>
+      ) : (
+        <div className="mt-2 grid grid-cols-4 gap-1.5">
+          {prendas.map((p) => {
+            const n = elegidas.indexOf(p.id);
+            return (
+              <button key={p.id} type="button" onClick={() => alternar(p.id)} aria-pressed={n >= 0} className="tap text-left">
+                <div className={`relative aspect-[3/4] overflow-hidden rounded-[--radius-control] border-2 ${n >= 0 ? 'border-accent' : 'border-transparent opacity-50'}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={urlMediana(p.fotos[0]?.thumb) ?? ''} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  {n >= 0 && (
+                    <span className="absolute left-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-accent text-[11px] font-bold text-accent-ink">{n + 1}</span>
+                  )}
+                  {!p.disponible && <span className="absolute bottom-1 left-1 rounded bg-bg/90 px-1 text-[10px]">vendida</span>}
+                </div>
+                <p className="mt-0.5 truncate text-[11px] leading-tight">
+                  {corto(p.code)} {p.marca}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <button
+        type="button"
+        disabled={!url || preparando || prendas === null}
+        onClick={() => void (archivos ? guardar() : preparar())}
+        className="tap mt-2.5 w-full rounded-[--radius-control] bg-accent py-2.5 text-label font-semibold text-accent-ink disabled:opacity-50"
+      >
+        {preparando ? 'Bajando fotos…' : archivos ? `⬇️ Guardar las ${archivos.length} fotos en el celular` : `📥 Preparar carrusel (${total} fotos)`}
+      </button>
+      {guardadas && (
+        <p className="mt-2 text-caption">
+          Listo. En Instagram: <b>＋ → Publicación</b>, elige las fotos en orden (la montón primero) y toca <b>🎵 Música</b>.
+        </p>
+      )}
+    </div>
   );
 }
 
