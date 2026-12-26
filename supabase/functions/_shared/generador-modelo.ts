@@ -44,7 +44,7 @@ export function instruccion(categoria: Categoria, descripcion: string, nota: str
     'Construction lock: keep the garment\'s real length, width and hem exactly as in its reference photo. If the bottom hem is plain, it stays plain in the same fabric and print: never invent a ribbed waistband, a solid-color band, buttons, pockets or logos that the reference does not show. Match its exact color and darkness, neither brighter nor lighter. If it has a hood, the hood stays down on the back, unless the person in the first image already wears one up.',
   );
   if (conDetalle) {
-    lineas.push('Image 3 is a close-up of that same garment: use it only for its fabric, prints and details. Do not add the inner neck label outside the garment.');
+    lineas.push('Image 3 is a close-up of that same garment: use it only for its fabric, prints and details. Any brand label sewn INSIDE the garment (neck label, waistband label, size tag) is hidden when worn: do not show it, and never copy its logo or text onto the outside. Only show a logo on the outside if Image 2 shows that same logo in that same place; if the outside of the garment is plain in Image 2, it stays plain.');
   }
   // 21/12: nota del dueño para esta prenda (ej. «short no tan corto»).
   if (nota) {
