@@ -1,20 +1,17 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { TIPOS_PRENDA } from '@/lib/data/agente';
 import { firmarFotos } from '@/lib/data/inventory';
 import { urlMediana } from '@/lib/fotos';
-import { leerLadoHd } from '@/hooks/usePhotoUploads';
 import {
   aJpeg,
-  prepararFotoDesdeJpeg,
   prepararFotoHd,
-  rutaFoto,
-  rutaFotoHd,
   selloDeSubida,
 } from '@/lib/photos/prepare';
+import { guardarFotoDeModelo } from '@/lib/photos/foto-modelo';
 import { createClient } from '@/lib/supabase/client';
 
 import { useToast, vibrar } from './Toast';
@@ -82,7 +79,19 @@ function corto(code: string): string {
   return n ? `#${Number(n)}` : code;
 }
 
-export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: string | null }) {
+export function FotosDeModelo({
+  storeId,
+  inicial,
+  soloIds,
+  pestanas,
+}: {
+  storeId: string;
+  inicial: string | null;
+  /** «A mano» (26/12): solo las que el dueño apartó para hacerlas él. */
+  soloIds?: string[];
+  /** Pestañas de /modelos, arriba de la lista. */
+  pestanas?: ReactNode;
+}) {
   const { mostrar } = useToast();
 
   // ── Lista ────────────────────────────────────────────────────────────
@@ -122,6 +131,10 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
         consulta = consulta.or(SIN_MODELO);
         conteo = conteo.or(SIN_MODELO);
       }
+      if (soloIds) {
+        consulta = consulta.in('id', soloIds);
+        conteo = conteo.in('id', soloIds);
+      }
       const [{ data, error }, { count }] = await Promise.all([consulta, conteo]);
       return {
         desde,
@@ -130,7 +143,7 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
         count: count ?? null,
       };
     },
-    [storeId],
+    [storeId, soloIds],
   );
 
   const aplicar = useCallback(
@@ -363,35 +376,10 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
           ? await aJpeg(resultado.file)
           : new File([await (await fetch(resultado.url)).blob()], 'modelo.jpg', { type: 'image/jpeg' });
 
-      const [normal, hd] = await Promise.all([
-        prepararFotoDesdeJpeg(jpeg),
-        leerLadoHd(storeId).then((lado) => prepararFotoHd(jpeg, lado)),
-      ]);
-      URL.revokeObjectURL(normal.previewUrl);
-
-      const sello = selloDeSubida();
-      const ruta = rutaFoto(storeId, abierta.id, 1, sello);
-      const rutaHd = rutaFotoHd(storeId, abierta.id, 1, sello);
       const supabase = createClient();
-      const [a, b] = await Promise.all([
-        supabase.storage.from('item-photos').upload(ruta, normal.blob, { contentType: 'image/jpeg', upsert: true }),
-        supabase.storage.from('item-photos').upload(rutaHd, hd.blob, { contentType: 'image/jpeg', upsert: true }),
-      ]);
-      if (a.error) throw a.error;
-      if (b.error) throw b.error;
-
-      const { error } = await supabase.rpc('poner_foto_de_modelo', {
-        p_item: abierta.id,
-        p_storage_path: ruta,
-        p_width: normal.width,
-        p_height: normal.height,
-        p_bytes: normal.bytes,
-        p_hd_path: rutaHd,
-        p_hd_width: hd.width,
-        p_hd_height: hd.height,
-        p_hd_bytes: hd.bytes,
-      });
-      if (error) throw error;
+      await guardarFotoDeModelo(supabase, storeId, abierta.id, jpeg);
+      // Si estaba apuntada para hacerla a mano, ya está hecha.
+      await supabase.from('fotos_modelo_cola').delete().eq('item_id', abierta.id);
 
       borrarTemporal(resultado);
       vibrar([10, 40, 10]);
@@ -440,12 +428,15 @@ export function FotosDeModelo({ storeId, inicial }: { storeId: string; inicial: 
           </p>
           <span className="w-12" />
         </header>
-        <h1 className="mt-3 text-title">📸 Falta foto de modelo</h1>
-        <p className="text-caption text-muted">Disponibles sin foto de modelo · las nuevas primero</p>
+        {pestanas}
+        <h1 className="mt-3 text-title">{soloIds ? '✋ Las hago yo' : '📸 Falta foto de modelo'}</h1>
+        <p className="text-caption text-muted">
+          {soloIds ? 'Las que apartaste para hacerlas a mano' : 'Disponibles sin foto de modelo · las nuevas primero'}
+        </p>
         {chips}
 
         {lista.length === 0 && !cargando ? (
-          <p className="py-16 text-center text-label text-muted">Todas tienen foto de modelo 🎉</p>
+          <p className="py-16 text-center text-label text-muted">{soloIds ? 'No tienes ninguna apartada para hacer a mano.' : 'Todas tienen foto de modelo 🎉'}</p>
         ) : (
           <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
             {lista.map((p) => (
