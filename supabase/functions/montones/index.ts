@@ -40,14 +40,15 @@ const COMUN =
   'Use ONLY the garments shown in the reference images. Each reference image is a different garment: ' +
   'every one must appear exactly once (never duplicate a garment, never merge two garments into one) and be clearly recognizable, ' +
   'keeping its exact color, pattern, print, embroidery, length and proportions. ' +
-  'Copy every logo and printed word exactly as in its reference; never invent or add logos, brand names or lettering that are not in the references, ' +
+  'Copy every logo and printed word exactly as in its reference; never invent or add logos, brand names or lettering on the garments, ' +
   'and leave small neck labels plain rather than writing made-up text. ' +
-  'No other clothing, no text overlays, no watermark, no people. Realistic shadows, real fabric texture and folds. ';
+  'No other clothing besides the props named below, no text overlays, no watermark, no people. Realistic shadows, real fabric texture and folds. ';
 
 // 26/12: «todas las fotos tienen que verse diferentes». Cada estilo guarda su
 // idea (deportivo en montón / marcas ordenadas) pero el fondo, el acomodo, los
-// accesorios y la luz van rotando: con listas de largo 5, 4, 3 y 3 no se
-// repite la misma combinación en 60 fotos, y dos seguidas nunca comparten nada.
+// accesorios y la luz van rotando (fondo 5, acomodo 4, accesorios 7, luz 3):
+// no se repite la misma combinación en 420 fotos. Gorras y beanies van lisas,
+// sin marca, para que no se confundan con lo que se vende.
 interface Variantes {
   fondo: string[];
   acomodo: string[];
@@ -72,8 +73,12 @@ const ESTILO: Record<Fila['estilo'], Variantes> = {
     ],
     accesorios: [
       'white wired earphones, silver rings and a thin chain necklace, black sunglasses',
-      'a worn plain orange basketball, a pair of plain white socks, a set of keys',
-      'a plain steel water bottle, over-ear headphones, a plain black wristband',
+      'a plain black beanie, a thick silver Cuban chain necklace, a set of keys',
+      'a plain white baseball cap, a small potted succulent, over-ear headphones',
+      'a closed silver MacBook, a plain grey beanie, a beaded necklace',
+      'a worn plain orange basketball, a pair of plain white socks, a silver chain necklace',
+      'a plain navy dad cap, a small potted cactus, black sunglasses, silver rings',
+      'a plain steel water bottle, a closed silver MacBook, a leather cord necklace',
     ],
     luz: [
       'Soft even daylight from above.',
@@ -97,8 +102,12 @@ const ESTILO: Record<Fila['estilo'], Variantes> = {
     ],
     accesorios: [
       'a brown leather belt, an old film camera, wooden hangers, a black leather wallet',
-      'a vintage steel wristwatch, aviator sunglasses, brass keys, a leather cardholder',
-      'a dried olive branch, a ceramic coffee mug, a fabric measuring tape',
+      'a closed silver MacBook, a small potted plant, a ceramic coffee mug',
+      'a plain cream knit beanie, a vintage steel wristwatch, aviator sunglasses',
+      'a plain tan corduroy cap, a dried olive branch, brass keys',
+      'a pearl necklace and a thin gold chain, a leather cardholder, a small potted fern',
+      'a plain olive green beanie, an old film camera, a fabric measuring tape',
+      'a plain washed black cap, a closed silver MacBook, a gold chain necklace',
     ],
     luz: [
       'Natural window light from one side with soft shadows.',
