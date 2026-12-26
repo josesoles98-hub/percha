@@ -266,7 +266,7 @@ export async function conversacionDeContacto(locationId: string, contactId: stri
 }
 
 // ── Social Planner: publicar en Instagram (26/12/2026) ─────────────────
-// Estos endpoints piden la versión 'v4' de la API.
+// La documentación dice 'v4', pero HighLevel responde «v4 is documented but not available yet. Use Version: v3» (26/12/2026).
 
 export interface CuentaSocial {
   id: string;
@@ -279,7 +279,7 @@ export interface CuentaSocial {
 
 export async function cuentasSociales(locationId: string): Promise<CuentaSocial[]> {
   const r = await hl<{ results?: { accounts?: CuentaSocial[] } }>(`/social-media-posting/${locationId}/accounts`, {
-    version: 'v4',
+    version: 'v3',
   });
   return r.results?.accounts ?? [];
 }
@@ -298,7 +298,7 @@ export async function usuarioDeLaSubcuenta(locationId: string): Promise<string |
   try {
     const r = await hl<{ results?: { posts?: Array<{ createdBy?: string; userId?: string }> } }>(
       `/social-media-posting/${locationId}/posts/list`,
-      { method: 'POST', body: { type: 'all', skip: '0', limit: '20', includeUsers: 'true' }, version: 'v4' },
+      { method: 'POST', body: { type: 'all', skip: '0', limit: '20', includeUsers: 'true' }, version: 'v3' },
     );
     const p = (r.results?.posts ?? []).find((x) => /^[a-f0-9]{24}$/i.test(x.createdBy ?? x.userId ?? ''));
     return p ? (p.createdBy ?? p.userId ?? null) : null;
@@ -319,12 +319,12 @@ export interface PublicacionSocial {
 export async function crearPublicacionSocial(locationId: string, post: PublicacionSocial): Promise<string | null> {
   const r = await hl<{ results?: { post?: { _id?: string; id?: string } }; post?: { _id?: string; id?: string } }>(
     `/social-media-posting/${locationId}/posts`,
-    { method: 'POST', body: { type: 'post', ...post }, version: 'v4' },
+    { method: 'POST', body: { type: 'post', ...post }, version: 'v3' },
   );
   const p = r.results?.post ?? r.post;
   return p?._id ?? p?.id ?? null;
 }
 
 export async function borrarPublicacionSocial(locationId: string, postId: string) {
-  await hl(`/social-media-posting/${locationId}/posts/${postId}`, { method: 'DELETE', version: 'v4' });
+  await hl(`/social-media-posting/${locationId}/posts/${postId}`, { method: 'DELETE', version: 'v3' });
 }
