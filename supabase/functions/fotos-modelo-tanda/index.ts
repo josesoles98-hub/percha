@@ -1,14 +1,15 @@
 // Función Edge: fotos de modelo EN MASA (26/12/2026).
 //
 // La llama pg_cron cada minuto, solo si hay prendas en la cola que armó el
-// dueño en /modelos (tabla fotos_modelo_cola). Toma dos, elige para cada una
-// una persona del banco según sea de dama o de varón (la menos usada) y deja
+// dueño en /modelos (tabla fotos_modelo_cola). Toma dos, busca para cada una
+// la persona del banco que combina (ver _shared/emparejar-modelo.ts) y deja
 // el resultado en Storage para que él lo apruebe. NUNCA toca la prenda.
 //
 // Se despliega CON verificación de JWT: solo entra la clave de administración.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+import { escogerPersona, ficharNuevas } from '../_shared/emparejar-modelo.ts';
 import {
   categoriaDeTipo,
   esSaturacion,
@@ -56,27 +57,18 @@ const cambiar = async (itemId: string, cambios: Record<string, unknown>) => {
   return (data ?? []).length > 0;
 };
 
-/** La persona menos usada del banco (sin repetir la última de esta prenda). */
-async function elegirPersona(storeId: string, genero: 'dama' | 'varon', anterior: string | null, turno: number) {
-  const carpeta = `${storeId}/_modelos/${genero}`;
-  const [{ data: archivos }, { data: usos }] = await Promise.all([
-    admin.storage.from('item-photos').list(carpeta, { limit: 500 }),
-    admin.from('fotos_modelo_cola').select('modelo_path').eq('store_id', storeId).not('modelo_path', 'is', null),
-  ]);
-  const rutas = (archivos ?? []).filter((f) => f.id).map((f) => `${carpeta}/${f.name}`);
-  if (rutas.length === 0) return null;
-  const cuenta = new Map<string, number>();
-  for (const u of usos ?? []) cuenta.set(u.modelo_path as string, (cuenta.get(u.modelo_path as string) ?? 0) + 1);
-  const opciones = rutas.length > 1 ? rutas.filter((r) => r !== anterior) : rutas;
-  const ordenadas = opciones
-    .map((ruta) => ({ ruta, usos: cuenta.get(ruta) ?? 0, azar: Math.random() }))
-    .sort((a, b) => a.usos - b.usos || a.azar - b.azar);
-  // Dos prendas de la misma corrida no caen en la misma persona.
-  return ordenadas[turno % ordenadas.length].ruta;
+/**
+ * Una elección a la vez: así dos prendas de la misma corrida no caen en la
+ * misma persona.
+ */
+let fila_de_espera: Promise<unknown> = Promise.resolve();
+function porTurno<T>(tarea: () => Promise<T>): Promise<T> {
+  const mia = fila_de_espera.then(tarea, tarea);
+  fila_de_espera = mia.catch(() => undefined);
+  return mia;
 }
 
-async function procesar(fila: Fila, turno: number): Promise<string> {
-  const inicio = Date.now();
+async function procesar(fila: Fila, inicio: number, tomadas: Set<string>): Promise<string> {
   try {
     const { data: item } = await admin
       .from('items')
@@ -93,12 +85,6 @@ async function procesar(fila: Fila, turno: number): Promise<string> {
       return 'sin género';
     }
     const genero = item.gender === 'dama' ? 'dama' : 'varon';
-    const persona = await elegirPersona(fila.store_id, genero, fila.modelo_path, turno);
-    if (!persona) {
-      await cambiar(fila.item_id, { estado: 'error', error: `Faltan fotos de modelos de ${genero === 'dama' ? 'mujer' : 'hombre'}` });
-      return 'sin modelos';
-    }
-
     const fotos = ((item.item_photos ?? []) as Array<{ position: number; storage_path: string; hd_path: string | null }>)
       .slice()
       .sort((a, b) => a.position - b.position)
@@ -108,17 +94,37 @@ async function procesar(fila: Fila, turno: number): Promise<string> {
       return 'sin foto';
     }
 
+    const tipo = (item.ai_tipo as string | null) ?? null;
+    const marca = (item.brands as unknown as { name: string } | null)?.name ?? '';
+    const descripcion = [marca, (item.ai_desc as string | null) ?? tipo ?? ''].filter(Boolean).join(' — ').slice(0, 300);
+    const nota = (fila.nota ?? '').replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+
+    const eleccion = await porTurno(async () => {
+      const e = await escogerPersona(admin, {
+        storeId: fila.store_id,
+        genero,
+        categoria: categoriaDeTipo(tipo),
+        descripcion,
+        nota,
+        fotoPrenda: fotos[0].storage_path,
+        evitar: new Set([...tomadas, ...(fila.modelo_path ? [fila.modelo_path] : [])]),
+      });
+      if (e.persona) tomadas.add(e.persona);
+      return e;
+    });
+    if (eleccion.persona === null) {
+      await cambiar(fila.item_id, { estado: 'error', error: eleccion.falta });
+      return eleccion.falta;
+    }
+    const persona = eleccion.persona;
+    console.log('fotos-modelo-tanda', fila.item_id, eleccion.motivo);
+
     const [{ data: firmadas }, proporcion] = await Promise.all([
       admin.storage.from('item-photos').createSignedUrls([persona, ...fotos.map((f) => f.hd_path ?? f.storage_path)], 900),
       proporcionDeLaPersona(admin, persona),
     ]);
     const urls = (firmadas ?? []).map((f) => f.signedUrl).filter(Boolean);
     if (urls.length !== fotos.length + 1) throw new Error('No pude leer alguna de las fotos');
-
-    const tipo = (item.ai_tipo as string | null) ?? null;
-    const marca = (item.brands as unknown as { name: string } | null)?.name ?? '';
-    const descripcion = [marca, (item.ai_desc as string | null) ?? tipo ?? ''].filter(Boolean).join(' — ').slice(0, 300);
-    const nota = (fila.nota ?? '').replace(/\s+/g, ' ').replace(/"/g, "'").trim();
 
     const url = await generarConRespaldo(
       {
@@ -172,8 +178,44 @@ Deno.serve(async (req) => {
   if (!esClaveDeAdministracion(req.headers.get('Authorization') ?? '')) {
     return new Response('No autorizado', { status: 401 });
   }
+  const inicio = Date.now();
+  const cuerpo = (await req.json().catch(() => ({}))) as { fichar?: string; probar?: string[] };
+  // Mantenimiento (solo clave de administración): fichar el banco de una tienda.
+  if (cuerpo.fichar) {
+    return Response.json({ ok: true, faltan: await ficharNuevas(admin, cuerpo.fichar, ['dama', 'varon']) });
+  }
+  // Prueba: a quién escogería para estas prendas, sin generar ni guardar nada.
+  if (cuerpo.probar) {
+    const { data: items } = await admin
+      .from('items')
+      .select('id, code, store_id, gender, ai_tipo, ai_desc, item_photos(position, storage_path)')
+      .in('id', cuerpo.probar.slice(0, 12));
+    const elegidas = await Promise.all(
+      (items ?? []).map(async (it) => {
+        const foto = ((it.item_photos ?? []) as Array<{ position: number; storage_path: string }>).sort((a, b) => a.position - b.position)[0];
+        const e = await escogerPersona(admin, {
+          storeId: it.store_id,
+          genero: it.gender === 'dama' ? 'dama' : 'varon',
+          categoria: categoriaDeTipo(it.ai_tipo),
+          descripcion: it.ai_desc ?? '',
+          nota: '',
+          fotoPrenda: foto.storage_path,
+          evitar: new Set(),
+        }).catch((err) => ({ error: String(err).slice(0, 200) }));
+        return { code: it.code, ...e };
+      }),
+    );
+    return Response.json({ ok: true, elegidas });
+  }
+
   const { data, error } = await admin.rpc('tomar_fotos_modelo', { p_cuantas: POR_CORRIDA });
   if (error) return Response.json({ ok: false, error: error.message }, { status: 500 });
-  const resultados = await Promise.all(((data ?? []) as Fila[]).map(procesar));
+  const filas = (data ?? []) as Fila[];
+  // Las fotos que él haya subido desde la última vez se miran aquí.
+  for (const tienda of new Set(filas.map((f) => f.store_id))) {
+    await ficharNuevas(admin, tienda, ['dama', 'varon']).catch((e) => console.error('fichar', String(e)));
+  }
+  const tomadas = new Set<string>();
+  const resultados = await Promise.all(filas.map((f) => procesar(f, inicio, tomadas)));
   return Response.json({ ok: true, resultados });
 });
