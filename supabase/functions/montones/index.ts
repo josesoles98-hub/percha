@@ -1,0 +1,136 @@
+// Función Edge: fotos «montón de marcas» para Instagram (26/12/2026).
+//
+// El dueño arma en /instagram una foto con 12–13 prendas de marca y un
+// estilo (los dos que eligió de los ejemplos: «circulo» deportivo sobre
+// cemento y «cuadricula» ordenada sobre cemento). Esta función toma las
+// filas en cola de `montones`, le pasa a Nano Banana Pro la foto plana de
+// cada prenda y deja el resultado en Storage, esperando su ✅.
+//
+// La llama pg_cron cada minuto (solo si hay algo en cola) y también la app
+// justo después de crear una fila, para no esperar al reloj. No publica nada.
+
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+import { esSaturacion, generarConRespaldo } from '../_shared/generador-modelo.ts';
+
+const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+
+const POR_CORRIDA = 2;
+const LIMITE_MS = 120_000;
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface Fila {
+  id: string;
+  store_id: string;
+  estilo: 'circulo' | 'cuadricula';
+  item_ids: string[];
+  foto_ids: string[];
+  intentos: number;
+}
+
+// Aprendido con los 4 ejemplos del 26/12: la IA repetía una prenda, juntaba
+// dos en una e inventaba letras («NIKE» grande, «DRVIDSON»). Por eso se le
+// insiste en una prenda por foto y en no escribir nada que no esté.
+const COMUN =
+  "Overhead flat-lay photo shot on an iPhone for a vintage clothing store's Instagram feed. " +
+  'Use ONLY the garments shown in the reference images. Each reference image is a different garment: ' +
+  'every one must appear exactly once (never duplicate a garment, never merge two garments into one) and be clearly recognizable, ' +
+  'keeping its exact color, pattern, print, embroidery, length and proportions. ' +
+  'Copy every logo and printed word exactly as in its reference; never invent or add logos, brand names or lettering that are not in the references, ' +
+  'and leave small neck labels plain rather than writing made-up text. ' +
+  'No other clothing, no text overlays, no watermark, no people. Natural daylight, soft realistic shadows, real fabric texture and folds. ';
+
+const ESTILO: Record<Fila['estilo'], string> = {
+  circulo:
+    'Arrange the garments in a tight circular cluster on a smooth grey concrete floor, overlapping slightly, folded so that chest logos and prints face up. ' +
+    'In the empty center and around them place a few unbranded props: white wired earphones, silver rings and a thin chain necklace, black sunglasses. ' +
+    'Soft even daylight from above.',
+  cuadricula:
+    'Lay the garments out separately in a loose, organized grid on a raw grey concrete floor: tops and jackets folded neatly with logos visible, ' +
+    'jeans and pants folded showing their back patch. Between them place a few unbranded props: a brown leather belt, an old film camera, ' +
+    'wooden hangers, a black leather wallet.',
+};
+
+const cambiar = (id: string, cambios: Record<string, unknown>) =>
+  admin
+    .from('montones')
+    .update({ ...cambios, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('estado', 'generando');
+
+async function procesar(fila: Fila): Promise<string> {
+  const inicio = Date.now();
+  try {
+    const { data: fotos, error } = await admin
+      .from('item_photos')
+      .select('id, storage_path, hd_path')
+      .in('id', fila.foto_ids);
+    if (error) throw error;
+    const porId = new Map((fotos ?? []).map((f) => [f.id as string, (f.hd_path ?? f.storage_path) as string]));
+    // En el orden que eligió el dueño; las que se borraron se saltan.
+    const rutas = fila.foto_ids.map((id) => porId.get(id)).filter((r): r is string => Boolean(r));
+    if (rutas.length < 4) {
+      await cambiar(fila.id, { estado: 'error', error: 'Faltan fotos de las prendas' });
+      return 'sin fotos';
+    }
+
+    const { data: firmadas } = await admin.storage.from('item-photos').createSignedUrls(rutas, 900);
+    const urls = (firmadas ?? []).map((f) => f.signedUrl).filter(Boolean);
+    if (urls.length !== rutas.length) throw new Error('No pude leer alguna de las fotos');
+
+    const url = await generarConRespaldo(
+      {
+        prompt: `${COMUN}There are exactly ${urls.length} garments. ${ESTILO[fila.estilo]}`,
+        image_input: urls,
+        aspect_ratio: '4:5',
+        output_format: 'jpg',
+        resolution: '2K',
+      },
+      inicio,
+      LIMITE_MS,
+    );
+    const descarga = await fetch(url);
+    if (!descarga.ok) throw new Error('No pude bajar la foto generada');
+    const ruta = `${fila.store_id}/_montones/${fila.id}-${crypto.randomUUID().slice(0, 8)}.jpg`;
+    const { error: subida } = await admin.storage
+      .from('item-photos')
+      .upload(ruta, new Uint8Array(await descarga.arrayBuffer()), { contentType: 'image/jpeg', upsert: false });
+    if (subida) throw subida;
+
+    const { data: sigue } = await cambiar(fila.id, { estado: 'lista', resultado_path: ruta, error: null }).select('id');
+    // La borró mientras se generaba: no se deja el archivo suelto.
+    if (!sigue || sigue.length === 0) await admin.storage.from('item-photos').remove([ruta]);
+    return 'lista';
+  } catch (e) {
+    const texto = e instanceof Error ? e.message : String(e);
+    console.error('montones', fila.id, texto);
+    const sinSaldo = /insufficient credit|payment required|"status":402/i.test(texto);
+    const rechazo = /sensitive|flagged|safety/i.test(texto);
+    const reintenta = !sinSaldo && !rechazo && fila.intentos < 2;
+    await cambiar(fila.id, {
+      estado: reintenta ? 'en_cola' : 'error',
+      error: sinSaldo
+        ? 'Se acabó el saldo de Replicate'
+        : rechazo
+          ? 'El generador rechazó la foto'
+          : esSaturacion(texto)
+            ? 'El generador está muy ocupado'
+            : 'No se pudo generar',
+    });
+    return reintenta ? 'reintenta' : 'error';
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  // Se despliega con verificación de JWT: entra el reloj (clave de
+  // administración) o la app con la sesión del dueño. Solo procesa la cola.
+  const { data, error } = await admin.rpc('tomar_montones', { p_cuantos: POR_CORRIDA });
+  if (error) return Response.json({ ok: false, error: error.message }, { status: 500, headers: CORS });
+  const resultados = await Promise.all(((data ?? []) as Fila[]).map(procesar));
+  return Response.json({ ok: true, resultados }, { headers: CORS });
+});

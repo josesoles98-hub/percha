@@ -264,3 +264,67 @@ export async function conversacionDeContacto(locationId: string, contactId: stri
   );
   return r.conversations?.[0] ?? null;
 }
+
+// ── Social Planner: publicar en Instagram (26/12/2026) ─────────────────
+// Estos endpoints piden la versión 'v4' de la API.
+
+export interface CuentaSocial {
+  id: string;
+  name: string;
+  platform: string;
+  type?: string;
+  isExpired?: boolean;
+  active?: boolean;
+}
+
+export async function cuentasSociales(locationId: string): Promise<CuentaSocial[]> {
+  const r = await hl<{ results?: { accounts?: CuentaSocial[] } }>(`/social-media-posting/${locationId}/accounts`, {
+    version: 'v4',
+  });
+  return r.results?.accounts ?? [];
+}
+
+/** Un usuario de la sub-cuenta (HighLevel lo pide para publicar, no para borradores). */
+export async function usuarioDeLaSubcuenta(locationId: string): Promise<string | null> {
+  try {
+    const r = await hl<{ users?: Array<{ id: string; deleted?: boolean }> }>(
+      `/users/?locationId=${encodeURIComponent(locationId)}`,
+    );
+    const u = (r.users ?? []).find((x) => !x.deleted);
+    if (u?.id) return u.id;
+  } catch {
+    // Sin permiso para ver usuarios: se busca en las publicaciones anteriores.
+  }
+  try {
+    const r = await hl<{ results?: { posts?: Array<{ createdBy?: string; userId?: string }> } }>(
+      `/social-media-posting/${locationId}/posts/list`,
+      { method: 'POST', body: { type: 'all', skip: '0', limit: '20', includeUsers: 'true' }, version: 'v4' },
+    );
+    const p = (r.results?.posts ?? []).find((x) => /^[a-f0-9]{24}$/i.test(x.createdBy ?? x.userId ?? ''));
+    return p ? (p.createdBy ?? p.userId ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface PublicacionSocial {
+  accountIds: string[];
+  summary: string;
+  media: Array<{ url: string; type: 'image/jpeg' | 'image/png' }>;
+  status: 'draft' | 'published';
+  userId?: string;
+}
+
+/** Crea la publicación y devuelve su id en HighLevel. */
+export async function crearPublicacionSocial(locationId: string, post: PublicacionSocial): Promise<string | null> {
+  const r = await hl<{ results?: { post?: { _id?: string; id?: string } }; post?: { _id?: string; id?: string } }>(
+    `/social-media-posting/${locationId}/posts`,
+    { method: 'POST', body: { type: 'post', ...post }, version: 'v4' },
+  );
+  const p = r.results?.post ?? r.post;
+  return p?._id ?? p?.id ?? null;
+}
+
+export async function borrarPublicacionSocial(locationId: string, postId: string) {
+  await hl(`/social-media-posting/${locationId}/posts/${postId}`, { method: 'DELETE', version: 'v4' });
+}
