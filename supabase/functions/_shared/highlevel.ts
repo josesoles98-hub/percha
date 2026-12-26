@@ -99,6 +99,41 @@ export async function chatsEsperandoRespuesta(
   return (data.conversations ?? []).map((c) => ({ ...c, canal }));
 }
 
+/**
+ * Una sola consulta para todos los canales (26/12/2026): HighLevel da 10.000
+ * consultas al día y el agente hacía 3 (WhatsApp, Instagram, Facebook) cada
+ * 15 s ≈ 17.000, así que el cupo se acababa a media mañana. Se piden los
+ * últimos chats con mensaje del cliente y se separan aquí por su tipo.
+ * Si HighLevel no dijera el tipo de algún chat, se vuelve a las consultas
+ * por canal para no perder mensajes.
+ */
+export async function chatsEsperandoRespuestaTodos(
+  locationId: string,
+  canales: Canal[],
+  limite = 100,
+): Promise<Conversacion[]> {
+  const q = new URLSearchParams({
+    locationId,
+    lastMessageDirection: 'inbound',
+    sortBy: 'last_message_date',
+    sort: 'desc',
+    limit: String(limite),
+  });
+  const data = await hl<{ conversations: Conversacion[] }>(`/conversations/search?${q}`, {
+    version: '2021-04-15',
+  });
+  const lista = data.conversations ?? [];
+  if (lista.some((c) => !c.lastMessageType)) {
+    console.warn('HighLevel no dijo el tipo de algún chat: consulto por canal');
+    return (await Promise.all(canales.map((c) => chatsEsperandoRespuesta(locationId, c === 'whatsapp' ? 60 : 30, c)))).flat();
+  }
+  const porTipo = new Map(canales.map((c) => [TIPO_LECTURA[c], c] as const));
+  return lista.flatMap((c) => {
+    const canal = porTipo.get(c.lastMessageType ?? '');
+    return canal ? [{ ...c, canal }] : [];
+  });
+}
+
 /** Chats más recientes de un canal (respondidos o no), para la pantalla Chats. */
 export async function chatsRecientes(
   locationId: string,

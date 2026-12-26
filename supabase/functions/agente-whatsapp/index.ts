@@ -25,7 +25,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 
 import {
-  chatsEsperandoRespuesta,
+  chatsEsperandoRespuestaTodos,
   enviarPorCanal,
   mensajesDelChat,
   type Conversacion,
@@ -57,7 +57,7 @@ const MAX_CHATS_POR_VUELTA = 6;
 const APP_URL = (Deno.env.get('PERCHA_URL') ?? 'https://tienda-app-omega.vercel.app').replace(/\/$/, '');
 /** Cuántos chats con el último mensaje del cliente se miran en cada vuelta (antes 20: en días
  * con mucho movimiento los más viejos nunca se revisaban). */
-const CHATS_A_MIRAR = 60;
+const CHATS_A_MIRAR = 100;
 
 interface Ajustes {
   store_id: string;
@@ -1607,24 +1607,11 @@ async function redactarYGuardar(
 }
 
 async function revisarTiendaConCandado(ajustes: Ajustes) {
-  const deWhatsApp = await chatsEsperandoRespuesta(ajustes.hl_location_id, CHATS_A_MIRAR);
-  // Si Instagram o Facebook fallan, WhatsApp se atiende igual (y la vuelta lo cuenta en `redes`).
+  // Una sola consulta a HighLevel para los tres canales (cupo de 10.000 al día).
+  const canales: Canal[] = ['whatsapp', ...(ajustes.redes_activo ? REDES : [])];
+  const chats = await chatsEsperandoRespuestaTodos(ajustes.hl_location_id, canales, CHATS_A_MIRAR);
   const redes: Record<string, number | string> = {};
-  const deRedes = await Promise.all(
-    (ajustes.redes_activo ? REDES : []).map((canal) =>
-      chatsEsperandoRespuesta(ajustes.hl_location_id, 30, canal)
-        .then((lista) => {
-          redes[canal] = lista.length;
-          return lista;
-        })
-        .catch((e) => {
-          console.error('No se pudieron leer los chats de', canal, e);
-          redes[canal] = `error: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
-          return [] as Conversacion[];
-        }),
-    ),
-  );
-  const chats = [...deWhatsApp, ...deRedes.flat()];
+  if (ajustes.redes_activo) for (const canal of REDES) redes[canal] = chats.filter((c) => c.canal === canal).length;
   const ahora = Date.now();
   const resultados: Array<Record<string, unknown>> = [];
   let procesados = 0;

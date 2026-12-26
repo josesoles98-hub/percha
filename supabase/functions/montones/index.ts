@@ -169,7 +169,9 @@ async function procesar(fila: Fila): Promise<string> {
       {
         prompt: `${COMUN}There are exactly ${urls.length} garments. ${escena(fila.estilo, count ?? 0)}`,
         image_input: urls,
-        aspect_ratio: '4:5',
+        // 3:4 como las fotos de las prendas: en el carrusel Instagram usa el
+        // formato de la primera foto y así ninguna se corta (26/12).
+        aspect_ratio: '3:4',
         output_format: 'jpg',
         resolution: '2K',
       },

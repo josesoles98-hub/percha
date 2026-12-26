@@ -610,10 +610,10 @@ function TarjetaMonton({
   const haciendo = m.estado === 'en_cola' || m.estado === 'generando';
   return (
     <article className="overflow-hidden rounded-[--radius-card] border border-line bg-surface">
-      <div className="relative aspect-[4/5] bg-bg">
+      <div className="relative aspect-[3/4] bg-bg">
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt={`Foto montón ${ESTILOS[m.estilo].titulo}`} className="h-full w-full object-cover" />
+          <img src={url} alt={`Foto montón ${ESTILOS[m.estilo].titulo}`} className="h-full w-full object-contain" />
         ) : (
           <p className="absolute inset-0 grid place-items-center p-6 text-center text-label text-muted">
             {haciendo ? '✨ La IA está acomodando las prendas…' : m.estado === 'error' ? `⚠️ ${m.error ?? 'Falló'}` : 'Cargando…'}
@@ -679,6 +679,86 @@ interface PrendaCarrusel {
 }
 
 /**
+ * Instagram corta todas las fotos de un carrusel al formato de la primera.
+ * Por eso todas salen en 3:4 a 1080×1440 (el tamaño exacto que publica): las
+ * fotos de las prendas ya son 3:4 y entran enteras; si alguna tiene otro
+ * formato (fotos planas apaisadas, montones viejos en 4:5) se encaja completa
+ * y el espacio que sobra se rellena con el color de su propio fondo.
+ */
+const ANCHO_IG = 1080;
+const ALTO_IG = 1440;
+type Lado = 'arriba' | 'abajo' | 'izq' | 'der';
+
+/** Color promedio de una franja del borde de la foto (el piso o la pared). */
+function colorDeBorde(img: ImageBitmap, lado: Lado): [number, number, number] {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  if (!x) return [128, 128, 128];
+  const f = 0.04;
+  const { width: W, height: H } = img;
+  const [sx, sy, sw, sh] =
+    lado === 'arriba' ? [0, 0, W, H * f] : lado === 'abajo' ? [0, H * (1 - f), W, H * f] : lado === 'izq' ? [0, 0, W * f, H] : [W * (1 - f), 0, W * f, H];
+  x.drawImage(img, sx, sy, sw, sh, 0, 0, 16, 16);
+  const d = x.getImageData(0, 0, 16, 16).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    r += d[i] ?? 0;
+    g += d[i + 1] ?? 0;
+    b += d[i + 2] ?? 0;
+  }
+  const n = d.length / 4;
+  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+}
+
+async function aFormatoInstagram(blob: Blob): Promise<Blob> {
+  const img = await createImageBitmap(blob);
+  const lienzo = document.createElement('canvas');
+  lienzo.width = ANCHO_IG;
+  lienzo.height = ALTO_IG;
+  const ctx = lienzo.getContext('2d');
+  if (!ctx) return blob;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const escala = Math.min(ANCHO_IG / img.width, ALTO_IG / img.height);
+  const w = Math.round(img.width * escala);
+  const h = Math.round(img.height * escala);
+  const x0 = Math.round((ANCHO_IG - w) / 2);
+  const y0 = Math.round((ALTO_IG - h) / 2);
+  // Franjas (si la foto no es 3:4) del mismo color que su borde, y una unión
+  // en degradado para que parezca que el fondo sigue.
+  const franjas: Array<{ lado: Lado; color: [number, number, number] }> = [];
+  if (w < ANCHO_IG - 2) franjas.push({ lado: 'izq', color: colorDeBorde(img, 'izq') }, { lado: 'der', color: colorDeBorde(img, 'der') });
+  else if (h < ALTO_IG - 2) franjas.push({ lado: 'arriba', color: colorDeBorde(img, 'arriba') }, { lado: 'abajo', color: colorDeBorde(img, 'abajo') });
+  for (const { lado, color } of franjas) {
+    ctx.fillStyle = `rgb(${color.join(',')})`;
+    if (lado === 'arriba') ctx.fillRect(0, 0, ANCHO_IG, y0 + 2);
+    if (lado === 'abajo') ctx.fillRect(0, y0 + h - 2, ANCHO_IG, ALTO_IG - y0 - h + 2);
+    if (lado === 'izq') ctx.fillRect(0, 0, x0 + 2, ALTO_IG);
+    if (lado === 'der') ctx.fillRect(x0 + w - 2, 0, ANCHO_IG - x0 - w + 2, ALTO_IG);
+  }
+  ctx.drawImage(img, x0, y0, w, h);
+  const UNION = 36;
+  for (const { lado, color } of franjas) {
+    const [a1, b1, a2, b2] =
+      lado === 'arriba' ? [0, y0, 0, y0 + UNION] : lado === 'abajo' ? [0, y0 + h, 0, y0 + h - UNION] : lado === 'izq' ? [x0, 0, x0 + UNION, 0] : [x0 + w, 0, x0 + w - UNION, 0];
+    const grad = ctx.createLinearGradient(a1, b1, a2, b2);
+    grad.addColorStop(0, `rgba(${color.join(',')},1)`);
+    grad.addColorStop(1, `rgba(${color.join(',')},0)`);
+    ctx.fillStyle = grad;
+    if (lado === 'arriba') ctx.fillRect(0, y0, ANCHO_IG, UNION);
+    if (lado === 'abajo') ctx.fillRect(0, y0 + h - UNION, ANCHO_IG, UNION);
+    if (lado === 'izq') ctx.fillRect(x0, 0, UNION, ALTO_IG);
+    if (lado === 'der') ctx.fillRect(x0 + w - UNION, 0, UNION, ALTO_IG);
+  }
+  img.close();
+  return new Promise((listo) => lienzo.toBlob((b) => listo(b ?? blob), 'image/jpeg', 0.93));
+}
+
+/**
  * Tras la foto montón van 3–4 prendas de esa misma foto (las que tienen foto
  * de modelo): modelo + fotos generales de cada una. Se guardan en el celular
  * en orden y él las sube desde Instagram para ponerles música (por la API no
@@ -690,6 +770,7 @@ function CarruselMonton({ monton: m, url }: { monton: Monton; url: string | null
   const [elegidas, setElegidas] = useState<string[]>([]);
   const [archivos, setArchivos] = useState<File[] | null>(null);
   const [preparando, setPreparando] = useState(false);
+  const [avance, setAvance] = useState<{ hechas: number; total: number } | null>(null);
   const [guardadas, setGuardadas] = useState(false);
   const ids = m.item_ids.join(',');
 
@@ -718,8 +799,8 @@ function CarruselMonton({ monton: m, url }: { monton: Monton; url: string | null
           fotos: ((it.item_photos ?? []) as Array<{ position: number; storage_path: string | null; hd_path: string | null; thumb_path: string | null; status: string }>)
             .filter((f) => f.status !== 'failed' && (f.hd_path || f.storage_path))
             .sort((a, b) => a.position - b.position)
-            // 1280 px alcanza (Instagram publica a 1080) y baja mucho más rápido que la HD.
-            .map((f) => ({ ruta: (f.storage_path ?? f.hd_path) as string, thumb: f.thumb_path && f.thumb_path !== 'x' ? f.thumb_path : null })),
+            // La HD (2048 px): la de 1280 mide 960 de ancho y en Instagram (1080) se veía borrosa.
+            .map((f) => ({ ruta: (f.hd_path ?? f.storage_path) as string, thumb: f.thumb_path && f.thumb_path !== 'x' ? f.thumb_path : null })),
         }))
         .filter((p) => p.fotos.length >= 2)
         // Primero las que todavía se pueden vender; luego en el orden del montón.
@@ -757,11 +838,16 @@ function CarruselMonton({ monton: m, url }: { monton: Monton; url: string | null
       const rutas = elegidasEnOrden.flatMap((p) => p.fotos.slice(0, FOTOS_POR_PRENDA).map((f) => f.ruta));
       const firmadas = await firmarFotos(createClient(), rutas, 900);
       const urls = [url, ...rutas.map((r) => firmadas.get(r)).filter((u): u is string => Boolean(u))];
+      setAvance({ hechas: 0, total: urls.length });
+      let hechas = 0;
       const blobs = await Promise.all(
         urls.map(async (u) => {
           const r = await fetch(u);
           if (!r.ok) throw new Error(String(r.status));
-          return r.blob();
+          const lista = await aFormatoInstagram(await r.blob());
+          hechas++;
+          setAvance({ hechas, total: urls.length });
+          return lista;
         }),
       );
       const dia = m.created_at.slice(0, 10);
@@ -834,7 +920,7 @@ function CarruselMonton({ monton: m, url }: { monton: Monton; url: string | null
         onClick={() => void (archivos ? guardar() : preparar())}
         className="tap mt-2.5 w-full rounded-[--radius-control] bg-accent py-2.5 text-label font-semibold text-accent-ink disabled:opacity-50"
       >
-        {preparando ? 'Bajando fotos…' : archivos ? `⬇️ Guardar las ${archivos.length} fotos en el celular` : `📥 Preparar carrusel (${total} fotos)`}
+        {preparando ? `Bajando fotos en HD… ${avance ? `${avance.hechas}/${avance.total}` : ''}` : archivos ? `⬇️ Guardar las ${archivos.length} fotos en el celular` : `📥 Preparar carrusel (${total} fotos)`}
       </button>
       {guardadas && (
         <p className="mt-2 text-caption">
