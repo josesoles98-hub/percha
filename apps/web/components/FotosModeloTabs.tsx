@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetState
 import { TIPOS_PRENDA } from '@/lib/data/agente';
 import { firmarFotos } from '@/lib/data/inventory';
 import { urlMediana } from '@/lib/fotos';
-import { guardarFotoDeModelo, leerBancoDeModelos, miniaturaDeModelo } from '@/lib/photos/foto-modelo';
+import { MiniaturaModelo } from '@/components/MiniaturaModelo';
+import { guardarFotoDeModelo, leerBancoDeModelos } from '@/lib/photos/foto-modelo';
 import { aJpeg, prepararFotoHd, selloDeSubida } from '@/lib/photos/prepare';
 import { createClient } from '@/lib/supabase/client';
 
@@ -597,17 +598,13 @@ function Revisar({
 function Banco({ storeId }: { storeId: string }) {
   const { mostrar } = useToast();
   const [genero, setGenero] = useState<Genero>('dama');
-  const [fotos, setFotos] = useState<Array<{ path: string; url: string | null }> | null>(null);
+  const [fotos, setFotos] = useState<string[] | null>(null);
   const [subiendo, setSubiendo] = useState<{ van: number; total: number } | null>(null);
   const [porQuitar, setPorQuitar] = useState<string | null>(null);
 
   const leer = useCallback(
-    async (g: Genero) => {
-      const supabase = createClient();
-      const rutas = (await leerBancoDeModelos(supabase, storeId)).filter((m) => m.genero === g).map((m) => m.path);
-      // Van chiquitas: las originales pesan medio mega cada una.
-      return Promise.all(rutas.map(async (path) => ({ path, url: await miniaturaDeModelo(supabase, path) })));
-    },
+    async (g: Genero) =>
+      (await leerBancoDeModelos(createClient(), storeId)).filter((m) => m.genero === g).map((m) => m.path),
     [storeId],
   );
 
@@ -658,7 +655,7 @@ function Banco({ storeId }: { storeId: string }) {
     setPorQuitar(null);
     const { error } = await createClient().storage.from('item-photos').remove([path]);
     if (error) mostrar('No se pudo quitar');
-    else setFotos((l) => (l ?? []).filter((f) => f.path !== path));
+    else setFotos((l) => (l ?? []).filter((f) => f !== path));
   };
 
   return (
@@ -683,7 +680,7 @@ function Banco({ storeId }: { storeId: string }) {
           </button>
         ))}
       </div>
-      <p className="mt-2 text-caption text-muted">La IA usa estas fotos por turnos, para que no se repita siempre la misma persona.</p>
+      <p className="mt-2 text-caption text-muted">La IA mira cada prenda y escoge aquí a quien combina: camisas en la playa, casacas en el campo o la nieve.</p>
       <label className="tap mt-3 flex w-full cursor-pointer items-center justify-center rounded-[--radius-control] border border-dashed border-line bg-surface py-3.5 text-label">
         {subiendo ? `Subiendo ${subiendo.van} de ${subiendo.total}…` : '+ Subir fotos de modelos'}
         <input
@@ -705,18 +702,15 @@ function Banco({ storeId }: { storeId: string }) {
       ) : (
         <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
           {fotos.map((f) => (
-            <div key={f.path} className="relative">
-              <div
-                className="aspect-[3/4] rounded-[--radius-control] bg-line bg-cover bg-center"
-                style={f.url ? { backgroundImage: `url("${f.url}")` } : undefined}
-              />
+            <div key={f} className="relative">
+              <MiniaturaModelo path={f} className="aspect-[3/4] rounded-[--radius-control]" />
               <button
                 type="button"
-                onClick={() => void quitar(f.path)}
+                onClick={() => void quitar(f)}
                 className="tap absolute right-1 top-1 rounded-full bg-bg/95 px-2.5 py-1 text-caption font-medium"
-                aria-label={porQuitar === f.path ? 'Confirmar: quitar este modelo' : 'Quitar este modelo'}
+                aria-label={porQuitar === f ? 'Confirmar: quitar este modelo' : 'Quitar este modelo'}
               >
-                {porQuitar === f.path ? '¿Quitar?' : '✕'}
+                {porQuitar === f ? '¿Quitar?' : '✕'}
               </button>
             </div>
           ))}

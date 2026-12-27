@@ -158,6 +158,25 @@ export async function ficharNuevas(admin: SupabaseClient, storeId: string, gener
   return faltan.length - hechas.reduce((n, h) => n + (h.status === 'fulfilled' ? h.value : 0), 0);
 }
 
+const COSTA = ['playa', 'piscina', 'barco', 'pueblo_o_mirador_de_costa'];
+const NATURALEZA = ['montana_o_nieve', 'bosque_o_campo'];
+const MINIMO_POR_LUGAR = 5;
+const MAXIMO_OPCIONES = 90;
+
+/**
+ * Dónde quiere el dueño cada tipo de prenda (26/12): las camisas en playa,
+ * Santorini o Ibiza; las casacas en el campo o la nieve. Las de franela o
+ * abrigadas también pueden ir al campo.
+ */
+function lugaresPara(tipo: string, descripcion: string): string[] | null {
+  const t = tipo.toLowerCase();
+  const d = descripcion.toLowerCase();
+  if (/camisa/.test(t)) return /franela|flannel|leñador|gruesa|pana|corduroy/.test(d) ? [...NATURALEZA, ...COSTA] : COSTA;
+  if (/casaca/.test(t)) return NATURALEZA;
+  if (/short|bermuda/.test(t) && /baño|playa|surf|boardshort|tropical|hawai/.test(d)) return COSTA;
+  return null;
+}
+
 export type Eleccion = { persona: string; motivo: string } | { persona: null; falta: string };
 
 export async function escogerPersona(
@@ -166,6 +185,7 @@ export async function escogerPersona(
     storeId: string;
     genero: 'dama' | 'varon';
     categoria: 'upper_body' | 'lower_body' | 'dresses' | 'accessory';
+    tipo: string;
     descripcion: string;
     nota: string;
     fotoPrenda: string;
@@ -202,7 +222,17 @@ export async function escogerPersona(
   const cuenta = new Map<string, number>();
   for (const u of usos.data ?? []) cuenta.set(u.modelo_path as string, (cuenta.get(u.modelo_path as string) ?? 0) + 1);
 
-  const lista = libres
+  // Primero los lugares que pidió el dueño; si hay muy pocas, entran todas.
+  // Las menos usadas van antes, y no se mandan más de 90 para no gastar de más.
+  const lugares = lugaresPara(p.tipo, p.descripcion);
+  const enSuLugar = lugares ? libres.filter((r) => lugares.includes(fichas.get(r)!.lugar)) : libres;
+  const opciones = (enSuLugar.length >= MINIMO_POR_LUGAR ? enSuLugar : libres)
+    .map((ruta) => ({ ruta, usos: cuenta.get(ruta) ?? 0, azar: Math.random() }))
+    .sort((a, b) => a.usos - b.usos || a.azar - b.azar)
+    .slice(0, MAXIMO_OPCIONES)
+    .map((o) => o.ruta);
+
+  const lista = opciones
     .map((r, i) => {
       const f = fichas.get(r)!;
       return `${i + 1}. lugar: ${f.lugar}; clima: ${f.clima}; ${f.postura}; lleva: ${f.ropa}; escena: ${f.escena}; usada: ${cuenta.get(r) ?? 0}`;
@@ -221,8 +251,9 @@ Escoge en qué foto se vería natural, como si la persona hubiera salido así ve
 Guíate por la ocasión de la prenda:
 - Short de baño, boardshort o ropa de playa: solo playa, piscina, barco o costa con calor. Nunca ciudad, café ni interior.
 - Short o conjunto deportivo: gimnasio, deporte o calle con calor, con zapatillas.
-- Short casual, polo o camisa ligera: calor o templado, al aire libre.
-- Casaca, polera gruesa o abrigo: templado o frío; nieve o montaña para lo muy abrigado.
+- Camisa: playa, barco, piscina o pueblo de costa tipo Santorini o Ibiza. Solo si es de franela o muy abrigada, campo o montaña.
+- Casaca o abrigo: campo, bosque, montaña o nieve. Nieve para lo acolchado o muy abrigado; campo o montaña sin nieve para cortavientos y casacas ligeras.
+- Polera gruesa: templado o frío. Short casual o polo: calor o templado, al aire libre.
 - El resto de lo que lleva puesto debe combinar en estilo, color y clima.
 Entre las que combinan igual de bien, prefiere la menos usada y, para prendas de abajo, a quien está parado o caminando.
 
@@ -236,7 +267,7 @@ ${lista}`,
     4000,
   );
   if (r.reveladora) return { persona: null, falta: 'Esta prenda es muy destapada para hacerla con IA' };
-  const persona = libres[r.numero - 1];
+  const persona = opciones[r.numero - 1];
   if (!persona) return { persona: null, falta: `Falta foto de modelo: ${r.falta || 'una que combine con esta prenda'}`.slice(0, 160) };
   return { persona, motivo: `${r.prenda} → ${r.motivo}` };
 }

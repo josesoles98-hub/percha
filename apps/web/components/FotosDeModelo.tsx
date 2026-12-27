@@ -11,7 +11,8 @@ import {
   prepararFotoHd,
   selloDeSubida,
 } from '@/lib/photos/prepare';
-import { guardarFotoDeModelo, leerBancoDeModelos, miniaturaDeModelo } from '@/lib/photos/foto-modelo';
+import { MiniaturaModelo } from '@/components/MiniaturaModelo';
+import { guardarFotoDeModelo, leerBancoDeModelos } from '@/lib/photos/foto-modelo';
 import { createClient } from '@/lib/supabase/client';
 
 import { useToast, vibrar } from './Toast';
@@ -278,11 +279,7 @@ export function FotosDeModelo({
       setModelo((elegido) => elegido ?? rutas[0] ?? null);
       // 26/12: también las del banco; antes, en un equipo nuevo no salía ninguna.
       const banco = await leerBancoDeModelos(supabase, storeId).catch(() => []);
-      const delBanco = await Promise.all(
-        banco
-          .filter((m) => !rutas.includes(m.path))
-          .map(async (m) => ({ path: m.path, url: await miniaturaDeModelo(supabase, m.path) })),
-      );
+      const delBanco = banco.filter((m) => !rutas.includes(m.path)).map((m) => ({ path: m.path, url: null }));
       setModelos((previa) => [...previa, ...delBanco.filter((m) => !previa.some((p) => p.path === m.path))]);
       setModelo((elegido) => elegido ?? delBanco[0]?.path ?? null);
     })();
@@ -666,12 +663,13 @@ export function FotosDeModelo({
                   type="button"
                   onClick={() => setModelo(m.path)}
                   aria-pressed={modelo === m.path}
-                  className={`tap block h-20 w-16 rounded-[--radius-control] bg-line bg-cover bg-center ${
+                  className={`tap block h-20 w-16 overflow-hidden rounded-[--radius-control] ${
                     modelo === m.path ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg' : 'opacity-70'
                   }`}
-                  style={m.url ? { backgroundImage: `url("${m.url}")` } : undefined}
                   aria-label="Elegir este modelo"
-                />
+                >
+                  <MiniaturaModelo path={m.path} url={m.url} className="h-full w-full" />
+                </button>
                 <button
                   type="button"
                   onClick={() => olvidarModelo(m.path)}
