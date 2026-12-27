@@ -682,36 +682,151 @@ interface PrendaCarrusel {
  * Instagram corta todas las fotos de un carrusel al formato de la primera.
  * Por eso todas salen en 3:4 a 1080×1440 (el tamaño exacto que publica): las
  * fotos de las prendas ya son 3:4 y entran enteras; si alguna tiene otro
- * formato (fotos planas apaisadas, montones viejos en 4:5) se encaja completa
- * y el espacio que sobra se rellena con el color de su propio fondo.
+ * formato (fotos planas cuadradas, montones viejos en 4:5) se encaja completa
+ * y el espacio que sobra se rellena con su propio piso reflejado, para que
+ * parezca que el piso sigue. Las fotos de detalle (la prenda llega al borde)
+ * se recortan un poco de los costados en vez de rellenarse.
  */
 const ANCHO_IG = 1080;
 const ALTO_IG = 1440;
 type Lado = 'arriba' | 'abajo' | 'izq' | 'der';
 
-/** Color promedio de una franja del borde de la foto (el piso o la pared). */
-function colorDeBorde(img: ImageBitmap, lado: Lado): [number, number, number] {
+function nuevoCanvas(ancho: number, alto: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
-  c.width = 16;
-  c.height = 16;
-  const x = c.getContext('2d', { willReadFrequently: true });
-  if (!x) return [128, 128, 128];
-  const f = 0.04;
-  const { width: W, height: H } = img;
-  const [sx, sy, sw, sh] =
-    lado === 'arriba' ? [0, 0, W, H * f] : lado === 'abajo' ? [0, H * (1 - f), W, H * f] : lado === 'izq' ? [0, 0, W * f, H] : [W * (1 - f), 0, W * f, H];
-  x.drawImage(img, sx, sy, sw, sh, 0, 0, 16, 16);
-  const d = x.getImageData(0, 0, 16, 16).data;
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  for (let i = 0; i < d.length; i += 4) {
-    r += d[i] ?? 0;
-    g += d[i + 1] ?? 0;
-    b += d[i + 2] ?? 0;
+  c.width = Math.max(1, Math.round(ancho));
+  c.height = Math.max(1, Math.round(alto));
+  return c;
+}
+
+/** Desenfoque suave: achicar en dos pasos y volver a agrandar (sirve en todos los celulares). */
+function desenfocar(src: HTMLCanvasElement): HTMLCanvasElement {
+  let actual = src;
+  for (const f of [3, 16, 3, 1]) {
+    const c = nuevoCanvas(src.width / f, src.height / f);
+    const x = c.getContext('2d');
+    if (!x) return src;
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(actual, 0, 0, c.width, c.height);
+    actual = c;
   }
-  const n = d.length / 4;
-  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+  return actual;
+}
+
+/** El borde de la foto en espejo, del grueso pedido (pegado a la foto queda la orilla). */
+function espejo(img: ImageBitmap, lado: Lado, ancho: number, alto: number, escala: number): HTMLCanvasElement {
+  const t = nuevoCanvas(ancho, alto);
+  const c = t.getContext('2d');
+  if (!c) return t;
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = 'high';
+  const vertical = lado === 'arriba' || lado === 'abajo';
+  // Cuántos px de la foto original entran en ese grueso.
+  const fuente = Math.min(vertical ? img.height : img.width, (vertical ? t.height : t.width) / escala);
+  if (vertical) {
+    c.translate(0, t.height);
+    c.scale(1, -1);
+    c.drawImage(img, 0, lado === 'arriba' ? 0 : img.height - fuente, img.width, fuente, 0, 0, t.width, t.height);
+  } else {
+    c.translate(t.width, 0);
+    c.scale(-1, 1);
+    c.drawImage(img, lado === 'izq' ? 0 : img.width - fuente, 0, fuente, img.height, 0, 0, t.width, t.height);
+  }
+  return t;
+}
+
+/**
+ * Cuántos px (de la foto original) hay desde el borde hasta donde empieza la
+ * prenda: se mira la foto en chiquito y, fila por fila hacia adentro, cuántos
+ * puntos cambian mucho respecto del borde (el piso cambia poco; una prenda,
+ * mucho).
+ */
+function pisoLibre(img: ImageBitmap, lado: Lado, maximo: number): number {
+  const esc = 64 / Math.max(img.width, img.height);
+  const aw = Math.max(1, Math.round(img.width * esc));
+  const ah = Math.max(1, Math.round(img.height * esc));
+  const c = nuevoCanvas(aw, ah);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  if (!x) return maximo;
+  x.drawImage(img, 0, 0, aw, ah);
+  const d = x.getImageData(0, 0, aw, ah).data;
+  const v = (k: number) => d[k] ?? 0;
+  const vertical = lado === 'arriba' || lado === 'abajo';
+  const hondo = vertical ? ah : aw;
+  const largo = vertical ? aw : ah;
+  // i = distancia al borde (hacia adentro), j = posición a lo largo del borde.
+  const punto = (i: number, j: number) => {
+    const [col, fila] = lado === 'arriba' ? [j, i] : lado === 'abajo' ? [j, ah - 1 - i] : lado === 'izq' ? [i, j] : [aw - 1 - i, j];
+    return (fila * aw + col) * 4;
+  };
+  const tope = Math.min(hondo - 1, Math.ceil(maximo * esc));
+  for (let i = 2; i <= tope; i++) {
+    let distintos = 0;
+    for (let j = 0; j < largo; j++) {
+      const a = punto(1, j);
+      const b = punto(i, j);
+      if (Math.abs(v(a) - v(b)) + Math.abs(v(a + 1) - v(b + 1)) + Math.abs(v(a + 2) - v(b + 2)) > 140) distintos++;
+    }
+    if (distintos > largo * 0.06) return (i - 1) / esc;
+  }
+  return maximo;
+}
+
+/**
+ * La franja que sobra, hecha con el piso de la misma foto en espejo (la
+ * textura sigue sin costura). Si la prenda está cerca del borde, se refleja
+ * solo la tira de piso libre y se repite, para que no salga la prenda al
+ * revés. Hacia afuera se va desenfocando, para que no se note el truco.
+ */
+function franjaEnEspejo(
+  img: ImageBitmap,
+  lado: Lado,
+  ancho: number,
+  alto: number,
+  escala: number,
+  libre: number,
+): HTMLCanvasElement {
+  const t = nuevoCanvas(ancho, alto);
+  const c = t.getContext('2d');
+  if (!c) return t;
+  const vertical = lado === 'arriba' || lado === 'abajo';
+  const largo = vertical ? t.height : t.width;
+  const s = Math.max(1, Math.min(largo, Math.round(libre * 0.9)));
+  const m = espejo(img, lado, vertical ? t.width : s, vertical ? s : t.height, escala);
+  // Tiras desde la foto hacia afuera, una derecha y otra volteada.
+  for (let k = 0, hecho = 0; hecho < largo; k++, hecho += s) {
+    const volteada = k % 2 === 1;
+    c.save();
+    if (lado === 'abajo') c.translate(0, hecho);
+    if (lado === 'arriba') c.translate(0, largo - hecho - s);
+    if (lado === 'der') c.translate(hecho, 0);
+    if (lado === 'izq') c.translate(largo - hecho - s, 0);
+    if (volteada && vertical) {
+      c.translate(0, s);
+      c.scale(1, -1);
+    } else if (volteada) {
+      c.translate(s, 0);
+      c.scale(-1, 1);
+    }
+    c.drawImage(m, 0, 0);
+    c.restore();
+  }
+
+  const borroso = desenfocar(t);
+  const b = borroso.getContext('2d');
+  if (!b) return t;
+  // Opaco en el borde de afuera, transparente pegado a la foto.
+  const [x1, y1, x2, y2] =
+    lado === 'arriba' ? [0, 0, 0, largo] : lado === 'abajo' ? [0, largo, 0, 0] : lado === 'izq' ? [0, 0, largo, 0] : [largo, 0, 0, 0];
+  const grad = b.createLinearGradient(x1, y1, x2, y2);
+  grad.addColorStop(0, 'rgba(0,0,0,1)');
+  grad.addColorStop(0.6, 'rgba(0,0,0,0.85)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  b.globalCompositeOperation = 'destination-in';
+  b.fillStyle = grad;
+  b.fillRect(0, 0, t.width, t.height);
+  c.drawImage(borroso, 0, 0);
+  return t;
 }
 
 async function aFormatoInstagram(blob: Blob): Promise<Blob> {
@@ -723,36 +838,35 @@ async function aFormatoInstagram(blob: Blob): Promise<Blob> {
   if (!ctx) return blob;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  const escala = Math.min(ANCHO_IG / img.width, ALTO_IG / img.height);
+  let escala = Math.min(ANCHO_IG / img.width, ALTO_IG / img.height);
+  const sobraAlto = ALTO_IG - img.height * escala > 2;
+  const sobraAncho = ANCHO_IG - img.width * escala > 2;
+  // Si la foto no es 3:4 sobran dos franjas. Se ve cuánto piso libre hay en
+  // cada borde antes de la prenda (en px del resultado).
+  const lados: [Lado, Lado] = sobraAlto ? ['arriba', 'abajo'] : ['izq', 'der'];
+  const franja = sobraAlto ? (ALTO_IG - img.height * escala) / 2 : (ANCHO_IG - img.width * escala) / 2;
+  const libres = sobraAlto || sobraAncho ? lados.map((l) => pisoLibre(img, l, franja / escala) * escala) : [];
+  // Foto de detalle (la prenda llega al borde): rellenar haría ver la prenda
+  // reflejada, así que se recorta un poco de los costados. Las fotos de la
+  // prenda entera tienen piso alrededor y salen completas.
+  const detalle = libres.some((l) => l < 48);
+  if (detalle) escala = Math.max(ANCHO_IG / img.width, ALTO_IG / img.height);
   const w = Math.round(img.width * escala);
   const h = Math.round(img.height * escala);
   const x0 = Math.round((ANCHO_IG - w) / 2);
   const y0 = Math.round((ALTO_IG - h) / 2);
-  // Franjas (si la foto no es 3:4) del mismo color que su borde, y una unión
-  // en degradado para que parezca que el fondo sigue.
-  const franjas: Array<{ lado: Lado; color: [number, number, number] }> = [];
-  if (w < ANCHO_IG - 2) franjas.push({ lado: 'izq', color: colorDeBorde(img, 'izq') }, { lado: 'der', color: colorDeBorde(img, 'der') });
-  else if (h < ALTO_IG - 2) franjas.push({ lado: 'arriba', color: colorDeBorde(img, 'arriba') }, { lado: 'abajo', color: colorDeBorde(img, 'abajo') });
-  for (const { lado, color } of franjas) {
-    ctx.fillStyle = `rgb(${color.join(',')})`;
-    if (lado === 'arriba') ctx.fillRect(0, 0, ANCHO_IG, y0 + 2);
-    if (lado === 'abajo') ctx.fillRect(0, y0 + h - 2, ANCHO_IG, ALTO_IG - y0 - h + 2);
-    if (lado === 'izq') ctx.fillRect(0, 0, x0 + 2, ALTO_IG);
-    if (lado === 'der') ctx.fillRect(x0 + w - 2, 0, ANCHO_IG - x0 - w + 2, ALTO_IG);
-  }
   ctx.drawImage(img, x0, y0, w, h);
-  const UNION = 36;
-  for (const { lado, color } of franjas) {
-    const [a1, b1, a2, b2] =
-      lado === 'arriba' ? [0, y0, 0, y0 + UNION] : lado === 'abajo' ? [0, y0 + h, 0, y0 + h - UNION] : lado === 'izq' ? [x0, 0, x0 + UNION, 0] : [x0 + w, 0, x0 + w - UNION, 0];
-    const grad = ctx.createLinearGradient(a1, b1, a2, b2);
-    grad.addColorStop(0, `rgba(${color.join(',')},1)`);
-    grad.addColorStop(1, `rgba(${color.join(',')},0)`);
-    ctx.fillStyle = grad;
-    if (lado === 'arriba') ctx.fillRect(0, y0, ANCHO_IG, UNION);
-    if (lado === 'abajo') ctx.fillRect(0, y0 + h - UNION, ANCHO_IG, UNION);
-    if (lado === 'izq') ctx.fillRect(x0, 0, UNION, ALTO_IG);
-    if (lado === 'der') ctx.fillRect(x0 + w - UNION, 0, UNION, ALTO_IG);
+  if (!detalle && libres.length === 2) {
+    const [libre1 = 0, libre2 = 0] = libres;
+    if (sobraAlto) {
+      if (y0 > 0) ctx.drawImage(franjaEnEspejo(img, 'arriba', ANCHO_IG, y0, escala, libre1), 0, 0);
+      const abajo = ALTO_IG - y0 - h;
+      if (abajo > 0) ctx.drawImage(franjaEnEspejo(img, 'abajo', ANCHO_IG, abajo, escala, libre2), 0, y0 + h);
+    } else {
+      if (x0 > 0) ctx.drawImage(franjaEnEspejo(img, 'izq', x0, ALTO_IG, escala, libre1), 0, 0);
+      const der = ANCHO_IG - x0 - w;
+      if (der > 0) ctx.drawImage(franjaEnEspejo(img, 'der', der, ALTO_IG, escala, libre2), x0 + w, 0);
+    }
   }
   img.close();
   return new Promise((listo) => lienzo.toBlob((b) => listo(b ?? blob), 'image/jpeg', 0.93));
