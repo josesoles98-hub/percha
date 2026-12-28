@@ -74,6 +74,14 @@
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -12px rgb(15 23 42 / 0.10);
   --shadow-float: 0 12px 32px -8px rgb(79 70 229 / 0.35);
 
+  /* Botones del menú «Más» por grupo (MenuMas): favoritos, ventas,
+     prendas y fotos, publicar y anuncios, bots y tienda. */
+  --mas-0: #fff4d6;
+  --mas-1: #e7f6ec;
+  --mas-2: #eef0fd;
+  --mas-3: #fdecec;
+  --mas-4: #f1f2f6;
+
   color-scheme: light;
 }
 
@@ -200,6 +208,12 @@ select {
   --accent-soft: #e6ebe3;
   --accent-ink: #faf8f3;
   --brass: #a8874b;
+
+  --mas-0: #f2e8d0;
+  --mas-1: #e3eadf;
+  --mas-2: #ece6d8;
+  --mas-3: #f1e2da;
+  --mas-4: #ebe7dd;
 
   /* Las utilidades de Tailwind (bg-accent, text-muted…) leen estas variables
      ya resueltas en :root, así que hay que volver a apuntarlas acá. */
