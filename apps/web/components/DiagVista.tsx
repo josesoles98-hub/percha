@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { altoDePantalla } from './ArreglarVistaIOS';
+
 /**
  * Diagnóstico TEMPORAL de la barra de abajo en iPhone.
  *
@@ -11,8 +13,10 @@ import { useEffect, useRef, useState } from 'react';
  * sus capturas), así aparece en cualquier captura que mande y muestra qué
  * medidas da iOS en ese momento. Solo en iPhone/iPad y solo hasta la fecha
  * de abajo; después no se muestra nada. Borrar cuando el error esté resuelto.
+ * 28/12: vuelve hasta el 05/01 con `ex` (alto de la pantalla, contra el que
+ * ahora se corrige) y `fo` (1 = hay un campo de texto enfocado).
  */
-const MOSTRAR_HASTA = Date.parse('2026-12-20T00:00:00-05:00');
+const MOSTRAR_HASTA = Date.parse('2027-01-05T00:00:00-05:00');
 
 export function DiagVista() {
   const [texto, setTexto] = useState('');
@@ -44,6 +48,7 @@ export function DiagVista() {
       const partes = [
         `ih${window.innerHeight}`,
         `sh${screen.height}`,
+        `ex${altoDePantalla()}`,
         vv ? `vv${Math.round(vv.height)}/${Math.round(vv.offsetTop)}/${vv.scale.toFixed(2)}` : 'vv-',
         `ch${document.documentElement.clientHeight}`,
         `sy${Math.round(window.scrollY)}`,
@@ -52,6 +57,7 @@ export function DiagVista() {
         `ab${raiz.getPropertyValue('--ios-abajo').trim() || 0}`,
         `sa${standalone ? 1 : 0}`,
         `kb${kb}`,
+        `fo${document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement ? 1 : 0}`,
       ];
       setTexto(partes.join(' '));
     };
