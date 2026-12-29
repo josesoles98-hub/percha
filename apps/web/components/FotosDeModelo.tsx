@@ -83,13 +83,10 @@ function corto(code: string): string {
 export function FotosDeModelo({
   storeId,
   inicial,
-  soloIds,
   pestanas,
 }: {
   storeId: string;
   inicial: string | null;
-  /** «A mano» (26/12): solo las que el dueño apartó para hacerlas él. */
-  soloIds?: string[];
   /** Pestañas de /modelos, arriba de la lista. */
   pestanas?: ReactNode;
 }) {
@@ -132,10 +129,6 @@ export function FotosDeModelo({
         consulta = consulta.or(SIN_MODELO);
         conteo = conteo.or(SIN_MODELO);
       }
-      if (soloIds) {
-        consulta = consulta.in('id', soloIds);
-        conteo = conteo.in('id', soloIds);
-      }
       const [{ data, error }, { count }] = await Promise.all([consulta, conteo]);
       return {
         desde,
@@ -144,7 +137,7 @@ export function FotosDeModelo({
         count: count ?? null,
       };
     },
-    [storeId, soloIds],
+    [storeId],
   );
 
   const aplicar = useCallback(
@@ -440,14 +433,12 @@ export function FotosDeModelo({
           <span className="w-12" />
         </header>
         {pestanas}
-        <h1 className="mt-3 text-title">{soloIds ? '✋ Las hago yo' : '📸 Falta foto de modelo'}</h1>
-        <p className="text-caption text-muted">
-          {soloIds ? 'Las que apartaste para hacerlas a mano' : 'Disponibles sin foto de modelo · las nuevas primero'}
-        </p>
+        <h1 className="mt-3 text-title">✋ Hazla a mano</h1>
+        <p className="text-caption text-muted">Toca una prenda, elige el modelo y genera la foto · las nuevas primero</p>
         {chips}
 
         {lista.length === 0 && !cargando ? (
-          <p className="py-16 text-center text-label text-muted">{soloIds ? 'No tienes ninguna apartada para hacer a mano.' : 'Todas tienen foto de modelo 🎉'}</p>
+          <p className="py-16 text-center text-label text-muted">Todas tienen foto de modelo 🎉</p>
         ) : (
           <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
             {lista.map((p) => (

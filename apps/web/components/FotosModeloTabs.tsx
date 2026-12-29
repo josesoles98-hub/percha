@@ -15,20 +15,24 @@ import { FotosDeModelo } from './FotosDeModelo';
 import { useToast, vibrar } from './Toast';
 
 /**
- * Fotos de modelo: en masa o a mano (26/12/2026).
+ * Fotos de modelo: a mano o con IA (26/12/2026; 28/12 cada una en su pestaña).
  *
- *   · Elegir  → toca cada prenda con el «pincel»: IA mujer, IA hombre o a mano.
- *   · A mano  → la pantalla de siempre, solo con las apartadas.
+ *   · A mano  → todas las que faltan: tocas una y la haces tú (elige modelo y genera).
+ *   · Con IA  → toca cada prenda con el «pincel» IA mujer o IA hombre; la IA las hace en tanda.
  *   · Revisar → lo que hizo la IA; nada entra a la prenda sin el ✅.
  *   · Modelos → el banco de personas, separado en mujeres y hombres.
+ *
+ * Antes «A mano» solo mostraba las apartadas con un pincel; el dueño no
+ * encontraba cómo hacer una prenda cualquiera (28/12), así que ahora entra
+ * directo a la lista completa.
  *
  * La tanda la hace el servidor (Función Edge `fotos-modelo-tanda`), así que
  * sigue aunque se cierre la app.
  */
 
-type Pestana = 'elegir' | 'mano' | 'revisar' | 'modelos';
+type Pestana = 'mano' | 'ia' | 'revisar' | 'modelos';
 type Genero = 'dama' | 'varon';
-type Pincel = Genero | 'mano' | 'borrar';
+type Pincel = Genero | 'borrar';
 type Estado = 'elegida' | 'en_cola' | 'generando' | 'lista' | 'error';
 
 interface Fila {
@@ -53,7 +57,6 @@ interface Prenda {
 const PINCELES: Array<{ id: Pincel; emoji: string; texto: string }> = [
   { id: 'dama', emoji: '👩', texto: 'IA mujer' },
   { id: 'varon', emoji: '👨', texto: 'IA hombre' },
-  { id: 'mano', emoji: '✋', texto: 'A mano' },
   { id: 'borrar', emoji: '⭕', texto: 'Quitar' },
 ];
 
@@ -71,8 +74,7 @@ function estadoReal(f: Fila, ahora: number): Estado {
 
 export function FotosModeloTabs({ storeId, inicial }: { storeId: string; inicial: string | null }) {
   const { mostrar } = useToast();
-  // Desde la ficha de una prenda se entra directo a hacerla a mano, como siempre.
-  const [pestana, setPestana] = useState<Pestana>(inicial ? 'mano' : 'elegir');
+  const [pestana, setPestana] = useState<Pestana>('mano');
   const [prendas, setPrendas] = useState<Prenda[] | null>(null);
   const [filas, setFilas] = useState<Map<string, Fila>>(new Map());
   const [ahora, setAhora] = useState(0);
@@ -137,7 +139,6 @@ export function FotosModeloTabs({ storeId, inicial }: { storeId: string; inicial
   const vivas = useMemo(() => [...filas.values()].filter((f) => visibles.has(f.item_id)), [filas, visibles]);
   const deEstado = (...e: Estado[]) => vivas.filter((f) => f.modo === 'masiva' && e.includes(estadoReal(f, ahora)));
   const trabajando = deEstado('en_cola', 'generando').length;
-  const idsAMano = useMemo(() => vivas.filter((f) => f.modo === 'manual').map((f) => f.item_id), [vivas]);
   const porRevisar = deEstado('lista', 'error');
 
   // Mientras la IA trabaja, el avance se actualiza solo.
@@ -158,8 +159,8 @@ export function FotosModeloTabs({ storeId, inicial }: { storeId: string; inicial
     <nav className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1" aria-label="Fotos de modelo">
       {(
         [
-          ['elegir', 'Elegir', 0],
-          ['mano', '✋ A mano', idsAMano.length],
+          ['mano', '✋ A mano', 0],
+          ['ia', '🤖 Con IA', 0],
           ['revisar', '✅ Revisar', porRevisar.length],
           ['modelos', '🧍 Modelos', 0],
         ] as Array<[Pestana, string, number]>
@@ -182,14 +183,7 @@ export function FotosModeloTabs({ storeId, inicial }: { storeId: string; inicial
 
   if (pestana === 'mano') {
     return (
-      <FotosDeModelo
-        // Al cambiar las apartadas se arma de nuevo la lista.
-        key={inicial ?? (prendas ? idsAMano.join() : 'cargando')}
-        storeId={storeId}
-        inicial={inicial}
-        soloIds={inicial ? undefined : idsAMano}
-        pestanas={barra}
-      />
+      <FotosDeModelo storeId={storeId} inicial={inicial} pestanas={barra} />
     );
   }
 
@@ -205,7 +199,7 @@ export function FotosModeloTabs({ storeId, inicial }: { storeId: string; inicial
         <span className="w-12" />
       </header>
       {barra}
-      {pestana === 'elegir' && (
+      {pestana === 'ia' && (
         <Elegir storeId={storeId} prendas={prendas} setPrendas={setPrendas} filas={filas} setFilas={setFilas} ahora={ahora} refrescar={refrescar} />
       )}
       {pestana === 'revisar' && (
@@ -242,7 +236,7 @@ function Elegir({
   const [enviando, setEnviando] = useState(false);
   const [guardando, setGuardando] = useState(0);
 
-  const lista = (prendas ?? []).filter((p) => (!tipo || p.tipo === tipo) && (!soloSinElegir || !filas.has(p.id)));
+  const lista = (prendas ?? []).filter((p) => (!tipo || p.tipo === tipo) && (!soloSinElegir || filas.get(p.id)?.modo !== 'masiva'));
   const elegidas = (prendas ?? []).filter((p) => {
     const f = filas.get(p.id);
     return f?.modo === 'masiva' && f.estado === 'elegida';
@@ -260,7 +254,7 @@ function Elegir({
         ? null
         : {
             item_id: p.id,
-            modo: pincel === 'mano' ? 'manual' : 'masiva',
+            modo: 'masiva',
             estado: 'elegida',
             resultado_path: null,
             nota: previa?.nota ?? null,
@@ -277,7 +271,7 @@ function Elegir({
       setPrendas((l) => l && l.map((x) => (x.id === p.id ? { ...x, genero } : x)));
     };
     // Se ve al toque; si el servidor lo rechaza, vuelve como estaba.
-    const esGenero = pincel === 'dama' || pincel === 'varon';
+    const esGenero = pincel !== 'borrar';
     poner(nueva, esGenero ? pincel : generoPrevio);
     setGuardando((n) => n + 1);
     try {
@@ -333,10 +327,10 @@ function Elegir({
   return (
     <>
       <p className="mt-3 text-label">
-        Elige una opción y toca las prendas. <span className="text-muted">Lo que marques «IA» se hace solo.</span>
+        Elige mujer u hombre y toca las prendas. <span className="text-muted">La IA las hace sola y tú apruebas cada una.</span>
       </p>
       <div className="sticky top-[49px] z-10 -mx-4 mt-2 border-b border-line bg-bg/95 px-4 py-2 backdrop-blur">
-        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Qué marcar">
+        <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Qué marcar">
           {PINCELES.map((b) => (
             <button
               key={b.id}
@@ -383,11 +377,10 @@ function Elegir({
         {lista.map((p) => {
           const f = filas.get(p.id);
           const e = f ? estadoReal(f, ahora) : null;
-          const marca = !f
+          // Las que antes se apartaban «a mano» ya no se marcan aquí: tienen su pestaña.
+          const marca = !f || f.modo === 'manual'
             ? null
-            : f.modo === 'manual'
-              ? '✋ A mano'
-              : e === 'lista'
+            : e === 'lista'
                 ? '✅ Lista'
                 : e === 'error'
                   ? '⚠️ Falló'
@@ -408,7 +401,7 @@ function Elegir({
               </div>
               <p className="mt-1 text-caption font-medium">
                 {corto(p.code)}
-                {!f && p.genero && <span className="text-muted"> · {p.genero === 'dama' ? 'mujer' : p.genero === 'varon' ? 'hombre' : 'unisex'}</span>}
+                {!marca && p.genero && <span className="text-muted"> · {p.genero === 'dama' ? 'mujer' : p.genero === 'varon' ? 'hombre' : 'unisex'}</span>}
               </p>
             </button>
           );
