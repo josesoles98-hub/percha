@@ -31,6 +31,7 @@ import {
   type Conversacion,
   type Mensaje,
 } from '../_shared/highlevel.ts';
+import { codigosDePrenda } from '../_shared/numero-prenda.ts';
 import { aCanal, NOMBRE_CANAL, puedeSerFoto, REDES, tipoDeAdjunto, type Canal } from '../_shared/canales.ts';
 import { distancia, huellaDeJpeg } from '../_shared/huella.ts';
 
@@ -862,8 +863,8 @@ async function pasoDeVenta(
   if (d.intencion === 'disponibilidad') {
     if (!reconocida?.segura || d.pide_algo_mas || fotos.length > 1) return null;
     // Lo reconocido tiene que venir de lo que acaba de mandar, no de una foto vieja del chat.
-    const textos = sinResponder(mensajes).map((m) => m.body ?? '').join(' ').toUpperCase();
-    if (!fotos.length && !textos.includes(reconocida.code.toUpperCase())) return null;
+    const pedidos = codigosDePrenda(sinResponder(mensajes).map((m) => m.body ?? ''), canal);
+    if (!fotos.length && !pedidos.includes(reconocida.code.toUpperCase())) return null;
     const nuevo = !mensajes.some((m) => m.direction === 'outbound');
     const { fila, motivo, agotada } = await prendaLibre(ajustes.store_id, reconocida.id, conv.id);
     if (agotada) {
@@ -972,7 +973,14 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
     } as Decision;
     return { error: null, decision, prendas: [] as Candidata[], reconocida: undefined as Candidata | undefined, propuesta: bienvenidaDeAnuncio(conv.fullName || conv.contactName, linkDelGrupo(ajustes)) } as const;
   }
-  const { decision, imagenes, error } = await redactar(ajustes, conv, mensajes);
+  const porCodigo: Candidata[] = await prendasPorCodigo(ajustes.store_id, codigosPedidos(mensajes, canal));
+  const codigosNuevos = codigosDePrenda(sinResponder(mensajes).map((m) => m.body ?? ''), canal);
+  const { decision, imagenes, error } = await redactar(
+    ajustes,
+    conv,
+    mensajes,
+    porCodigo.filter((p) => codigosNuevos.includes(p.code)),
+  );
   if (!decision) return { error: error ?? 'Sin respuesta', decision: null } as const;
 
   const textosCliente = mensajes
@@ -992,7 +1000,7 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
     const nuevas = fotosSinResponder(mensajes, canal);
     if (nuevas.length === 1) urlsFotosCliente.splice(0, urlsFotosCliente.length, ...nuevas);
   }
-  const prendas = await buscarPrendas(ajustes.model, ajustes.store_id, decision, imagenes, textosCliente, urlsFotosCliente);
+  const prendas = await buscarPrendas(ajustes.model, ajustes.store_id, decision, imagenes, porCodigo, urlsFotosCliente);
   const reconocida = prendas.find((p) => p.elegida);
   const prenda = await prendaDelChat(ajustes.store_id, conv.id, decision, reconocida);
   // Lo último que escribió la tienda ANTES de los mensajes nuevos del cliente.
@@ -1004,6 +1012,11 @@ async function prepararBorrador(ajustes: Ajustes, conv: Conversacion, mensajes: 
   const catalogo = await linkCatalogo(ajustes.store_id);
   const propuesta = aplicarPlantillas(decision, prenda, reconocida, ultimaDeLaTienda, textosCliente.join(' '), catalogo, canal);
   propuesta.respuesta = conPromoDelCatalogo(propuesta.respuesta, catalogo);
+  if (codigosNuevos.length > 1) {
+    propuesta.soloSeguro = false;
+    propuesta.necesitaHumano = true;
+    propuesta.nota = [`Pidió varias prendas: ${codigosNuevos.join(', ')}. Responde por todas.`, propuesta.nota].filter(Boolean).join(' ');
+  }
   return { error: null, decision, prendas, reconocida, propuesta } as const;
 }
 
@@ -1025,7 +1038,7 @@ function reglasDeRedes(canal: Canal, link: string, primerMensaje: boolean) {
 
 // ── El corazón: redactar un borrador para un chat ──────────────────────
 
-async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[]) {
+async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[], pedidas: Candidata[]) {
   const canal = aCanal(conv.canal);
   const ultimos = mensajes.slice(-15);
   const datosPercha = await datosDePedidos(
@@ -1081,6 +1094,11 @@ async function redactar(ajustes: Ajustes, conv: Conversacion, mensajes: Mensaje[
     'Chat (del más antiguo al más reciente):',
     ...ultimos.map(lineaDeMensaje),
     '',
+    pedidas.length
+      ? `PRENDA QUE PIDE POR SU NÚMERO (nuestras historias dicen «Responde con el número»): ${pedidas
+          .map((p) => `${Number(p.code.replace(/\D/g, ''))} = ${[p.name, p.brand_name, p.size_label ? `talla ${p.size_label}` : ''].filter(Boolean).join(', ')}`)
+          .join(' · ')}. Pedir UNA prenda por su número es intencion "disponibilidad", salvo que por el chat se vea que ese número es dinero, una clave u otra cosa.`
+      : '',
     imagenes.length
       ? `Abajo van las ${imagenes.length} fotos más recientes que mandó el cliente.`
       : '',
@@ -1290,11 +1308,21 @@ async function elegirPorFoto(
 }
 
 /**
+ * Los códigos que valen ahora: los de los mensajes sin responder; si ahí no hay,
+ * los de un poco antes, salvo que acabe de mandar una foto (es otra prenda).
+ */
+function codigosPedidos(mensajes: Mensaje[], canal: Canal) {
+  const textosDe = (lista: Mensaje[]) => lista.filter((m) => m.direction === 'inbound').map((m) => m.body ?? '');
+  const nuevos = codigosDePrenda(textosDe(sinResponder(mensajes)), canal);
+  if (nuevos.length || fotosSinResponder(mensajes, canal).length) return nuevos;
+  return codigosDePrenda(textosDe(mensajes.slice(-6)), canal);
+}
+
+/**
  * Prendas pedidas por código. El botón "La quiero" del catálogo manda
  * "Quiero la prenda PR-000245": con el código no hace falta adivinar.
  */
-async function prendasPorCodigo(storeId: string, textos: string[]) {
-  const codigos = [...new Set(textos.join(' ').toUpperCase().match(/\b[A-Z]{1,4}-\d{3,}\b/g) ?? [])].slice(0, 5);
+async function prendasPorCodigo(storeId: string, codigos: string[]) {
   if (!codigos.length) return [];
   const { data } = await supabase
     .from('items_view')
@@ -1404,10 +1432,9 @@ async function buscarPrendas(
   storeId: string,
   d: Decision,
   fotos: Imagen[],
-  textos: string[],
+  porCodigo: Candidata[],
   urlsFotosCliente: string[],
 ) {
-  const porCodigo = await prendasPorCodigo(storeId, textos);
   if (porCodigo.length) return porCodigo;
 
   const porHuella = await prendasPorHuella(modelo, storeId, urlsFotosCliente).catch(() => []);
@@ -1694,7 +1721,10 @@ Deno.serve(async (req) => {
   const cuerpo = await req.json().catch(() => ({}));
   if (typeof cuerpo?.prueba === 'string' && tiendas?.[0]) {
     const t = tiendas[0] as Ajustes;
-    const mensajes = await mensajesDelChat(cuerpo.prueba, 20, aCanal(cuerpo.canal));
+    // {"mensajes": [...]} prueba con un chat inventado, sin leer HighLevel.
+    const mensajes = Array.isArray(cuerpo.mensajes)
+      ? (cuerpo.mensajes as Mensaje[])
+      : await mensajesDelChat(cuerpo.prueba, 20, aCanal(cuerpo.canal));
     const { data: convs } = await supabase.from('agent_drafts').select('phone, contact_name').eq('hl_conversation_id', cuerpo.prueba).limit(1);
     const conv = { id: cuerpo.prueba, contactId: '', phone: convs?.[0]?.phone ?? null, fullName: convs?.[0]?.contact_name ?? null, lastMessageDate: Date.now(), canal: aCanal(cuerpo.canal) } as Conversacion;
     const datos = await datosDePedidos(t.store_id, conv.phone ?? null, mensajes.filter((m) => m.direction === 'inbound').map((m) => m.body ?? ''));
