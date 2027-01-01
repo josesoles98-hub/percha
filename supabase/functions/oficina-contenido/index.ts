@@ -35,6 +35,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
 
 import { chatsRecientes, mensajesDelChat } from '../_shared/highlevel.ts';
+import { marcaDe as marcaDeLista } from '../_shared/instagram.ts';
 
 const URL_SUPABASE = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(URL_SUPABASE, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -831,27 +832,14 @@ function textoDeError(e: unknown) {
 }
 
 // ── Marcas que lucen en Instagram ───────────────────────────────────────
-// Pedido de la dueña (15/12): en Instagram solo se muestran marcas
-// reconocidas y lo más bonito. Las prendas genéricas se venden igual en el
-// grupo, pero no van a redes.
-const MARCAS_RECONOCIDAS = new RegExp(
-  '\\b(' +
-    [
-      'ralph lauren', 'polo', 'lacoste', 'tommy', 'hilfiger', 'nike', 'adidas', 'puma', 'fila', 'under armour', 'reebok',
-      'new balance', 'champion', 'columbia', 'north face', 'patagonia', 'carhartt', 'levi', 'lee', 'wrangler', 'dickies',
-      'calvin klein', 'guess', 'gap', 'old navy', 'abercrombie', 'hollister', 'american eagle', 'banana republic',
-      'j\\.? ?crew', 'izod', 'nautica', 'chaps', 'eddie bauer', 'timberland', 'dc', 'vans', 'converse', 'quiksilver',
-      'billabong', 'element', 'volcom', 'oakley', 'harley', 'nfl', 'nba', 'mlb', 'nhl', 'disney', 'pink', 'victoria',
-      'michael kors', 'kenzo', 'boss', 'hugo', 'armani', 'diesel', 'zara', 'h&m', 'uniqlo', 'stussy', 'supreme', 'jordan',
-      'starter', 'russell', 'kappa', 'umbro', 'brooks brothers', 'vineyard vines', 'perry ellis', 'dockers', 'columbia',
-      'the north face', 'marmot', 'helly hansen', 'lands.? ?end', 'l\\.? ?l\\.? ?bean', 'ecko', 'fubu', 'rocawear',
-    ].join('|') +
-    ')\\b',
-  'i',
-);
+// Regla del dueño (01/01): siempre marcas full reconocidas. Son las que él
+// eligió para Instagram (_shared/instagram.ts) más estas. Old Navy, Uniqlo,
+// Disney, Zara, H&M o «Beverly Hills Polo Club» se venden igual, pero no salen.
+const OTRAS_RECONOCIDAS =
+  /\b(nfl|nba|mlb|nhl|fila|puma|asics|converse|vans|timberland|oakley|patagonia|supreme|stussy|armani|hugo|boss|michael kors|diesel|burberry|brooks brothers|perry ellis|hollister|american eagle|marmot|helly hansen|l\.?\s?l\.?\s?bean)\b/i;
 
 export function marcaReconocida(marca: string | null | undefined) {
-  return Boolean(marca && MARCAS_RECONOCIDAS.test(marca));
+  return Boolean(marca && (marcaDeLista(marca) || OTRAS_RECONOCIDAS.test(marca)));
 }
 
 // ── 1. Historias con prendas ────────────────────────────────────────────
@@ -1372,7 +1360,7 @@ async function historiasInteraccion(storeId: string, selecciones = 1, conInforma
 
 // ── 1d. Rehacer las pendientes con los diseños nuevos (01/01) ───────────
 
-/** Solo toca las que siguen por revisar y todavía tienen el diseño viejo. */
+/** Solo toca las que siguen por revisar: las del diseño viejo y las que muestran una marca que no va. */
 async function rehacerPendientes(storeId: string) {
   const { data } = await admin
     .from('piezas_contenido')
@@ -1381,7 +1369,10 @@ async function rehacerPendientes(storeId: string) {
     .eq('estado', 'borrador')
     .eq('tipo', 'historia')
     .order('created_at', { ascending: false });
-  const viejas = (data ?? []).filter((p) => !(p.datos as Record<string, unknown>)?.diseno);
+  const disenoDe = (p: { datos: unknown }) => (p.datos as Record<string, unknown>)?.diseno as string | undefined;
+  const prendasDe = (p: { prendas: unknown }) => (p.prendas ?? []) as Prenda[];
+  const conMarcaFloja = (data ?? []).filter((p) => disenoDe(p) && prendasDe(p).some((x) => !marcaReconocida(x.marca)));
+  const viejas = (data ?? []).filter((p) => !disenoDe(p) || (conMarcaFloja.includes(p) && ['comprar', 'grupo'].includes(disenoDe(p)!)));
   const de = (prefijo: string) => viejas.filter((p) => String(p.origen_id ?? '').startsWith(prefijo));
   const codigoDe = (p: (typeof viejas)[number]) => ((p.prendas ?? []) as Prenda[])[0]?.code ?? '';
   const aVenta = de('disponible:');
@@ -1436,7 +1427,7 @@ async function rehacerPendientes(storeId: string) {
     for (const [k, lista] of porModelo.entries()) {
       const modelo = INFORMATIVAS[k]!;
       for (const [n, p] of lista.entries()) {
-        const version = n % VERSIONES[modelo];
+        const version = ((p.datos as { version?: number }).version ?? n) % VERSIONES[modelo];
         const prendas = llevaFoto(modelo, version) ? conModelo.splice(0, 1) : [];
         if (modelo === 'grupo' && !prendas.length) continue;
         falla((await admin.from('piezas_contenido').update(contenidoInformativa(modelo, version, prendas)).eq('id', p.id).eq('estado', 'borrador')).error);
@@ -1445,10 +1436,40 @@ async function rehacerPendientes(storeId: string) {
     }
   }
 
+  // Marcas que no van: la de una sola prenda se descarta; en las de varias sale esa prenda.
+  const sinMarca: string[] = [];
+  let corregidas = 0;
+  const enUso = new Set((data ?? []).flatMap((p) => prendasDe(p).map((x) => x.code)));
+  for (const p of conMarcaFloja) {
+    const buenasDeEsta = prendasDe(p).filter((x) => marcaReconocida(x.marca));
+    let nuevo: Record<string, unknown> | null = null;
+    if (disenoDe(p) === 'vendidas' && buenasDeEsta.length) {
+      const { titulo, datos, prendas } = filaVendidas(storeId, String(p.origen_id), buenasDeEsta);
+      nuevo = { titulo, datos, prendas };
+    } else if (disenoDe(p) === 'seleccion') {
+      const grupo = (p.datos as { diapositivas: { texto: string }[] }).diapositivas[0]!.texto;
+      const reserva = (await aLaVenta(storeId)).filter((i) => i.grupo === grupo && !prendasDe(p).some((x) => x.code === i.code));
+      // Primero las que no están en otra historia pendiente.
+      reserva.sort((x, y) => Number(enUso.has(x.code)) - Number(enUso.has(y.code)));
+      const extra = [...(await armarPrendas(reserva.slice(0, 8).map((i) => i.id))).values()].filter((x) => fotoDe(x, 'sola')).map(sinGrupo);
+      const prendas = [...buenasDeEsta, ...extra].slice(0, 4);
+      if (prendas.length === 4) {
+        prendas.forEach((x) => enUso.add(x.code));
+        nuevo = { prendas, datos: { ...(p.datos as object), diapositivas: [{ texto: grupo, prenda: prendas[0]!.code }] } };
+      }
+    } else if (viejas.includes(p)) continue;
+    if (!nuevo) {
+      sinMarca.push(p.id as string);
+      continue;
+    }
+    falla((await admin.from('piezas_contenido').update(nuevo).eq('id', p.id).eq('estado', 'borrador')).error);
+    corregidas++;
+  }
+
   // Recién con las nuevas guardadas salen las viejas (descartadas, no borradas).
-  const fuera = [...sueltas, ...preguntas, ...aVenta.filter((p) => !prendaDe(p))].map((p) => p.id as string);
+  const fuera = [...sinMarca, ...sueltas, ...preguntas, ...aVenta.filter((p) => !prendaDe(p))].map((p) => p.id as string);
   if (fuera.length) falla((await admin.from('piezas_contenido').update({ estado: 'descartada' }).in('id', fuera).eq('estado', 'borrador')).error);
-  return { ok: true, disponibles: buenas.length, vendidas: filas.length, selecciones, informativas, descartadas: fuera.length };
+  return { ok: true, disponibles: buenas.length, vendidas: filas.length, selecciones, informativas, corregidas, descartadas: fuera.length };
 }
 
 // ── 2. Reseñas de clientes (WhatsApp vía HighLevel) ─────────────────────
