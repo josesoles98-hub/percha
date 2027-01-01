@@ -1437,7 +1437,7 @@ async function rehacerPendientes(storeId: string) {
   }
 
   // Marcas que no van: la de una sola prenda se descarta; en las de varias sale esa prenda.
-  const sinMarca: string[] = [];
+  const sinMarca: typeof conMarcaFloja = [];
   let corregidas = 0;
   const enUso = new Set((data ?? []).flatMap((p) => prendasDe(p).map((x) => x.code)));
   for (const p of conMarcaFloja) {
@@ -1459,7 +1459,7 @@ async function rehacerPendientes(storeId: string) {
       }
     } else if (viejas.includes(p)) continue;
     if (!nuevo) {
-      sinMarca.push(p.id as string);
+      sinMarca.push(p);
       continue;
     }
     falla((await admin.from('piezas_contenido').update(nuevo).eq('id', p.id).eq('estado', 'borrador')).error);
