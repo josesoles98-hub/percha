@@ -1072,7 +1072,7 @@ function repartirDisenos(prendas: Prenda[]): Diseno[] {
     if (puesta && sola) sirven.push('ficha');
     // El díptico recorta la foto a lo ancho: a un pantalón le corta las piernas.
     if (puesta && sola && !esDeAbajo(p)) sirven.push('diptico');
-    if (puesta && fotoDe(p, 'detalle')) sirven.push('detalle');
+    if (puesta && sola) sirven.push('detalle');
     const opciones = sirven.filter((d) => d !== anterior);
     const elegido = [...(opciones.length ? opciones : sirven)].sort((a, b) => usos[a] - usos[b])[0] ?? 'portada';
     usos[elegido]++;

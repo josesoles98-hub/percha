@@ -245,15 +245,16 @@ async function diptico(ctx: Ctx, p: PrendaHistoria) {
   await logo(ctx, p, W - M, 1136);
 }
 
+/** Regla del dueño: la foto con modelo siempre va grande y el recuadro chico es la prenda. */
 async function detalle(ctx: Ctx, p: PrendaHistoria) {
-  const [cerca, puesta] = await Promise.all([traer(p, 'detalle', 'sola'), traer(p, 'modelo')]);
-  cubrir(ctx, cerca, 0, 0, W, 1330, 0.5);
+  const [puesta, sola] = await Promise.all([traer(p, 'modelo'), traer(p, 'sola', 'detalle')]);
+  cubrir(ctx, puesta, 0, 0, W, 1330, 0.52);
   velo(ctx, 0, 400, 0.35, 0);
   tienda(ctx, M, 276, BLANCO);
   await logo(ctx, p, W - M, 267);
   ctx.fillStyle = TINTA;
   ctx.fillRect(0, 1330, W, H - 1330);
-  cubrir(ctx, puesta, M, 1170, 400, 520, 0.55);
+  cubrir(ctx, sola, M, 1210, 400, 480);
   const x = 508;
   const lineas = enDosLineas(titulo(p));
   const base = lineas.length > 1 ? 1452 : 1530;
