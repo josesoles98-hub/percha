@@ -1269,6 +1269,29 @@ const TEXTOS_INFORMATIVAS = {
   },
 };
 
+/** «Cómo comprar»: blanco, negro y con foto. «Grupo VIP»: foto completa y foto arriba. */
+const VERSIONES = { comprar: 3, grupo: 2 } as const;
+type Informativa = (typeof INFORMATIVAS)[number];
+const llevaFoto = (modelo: Informativa, version: number) => modelo === 'grupo' || version === 2;
+
+function contenidoInformativa(modelo: Informativa, version: number, prendas: Prenda[]) {
+  const t = TEXTOS_INFORMATIVAS[modelo];
+  return {
+    titulo: t.titulo,
+    datos: {
+      sello: 'interaccion',
+      modelo,
+      diseno: modelo,
+      // Sin prenda no hay foto: sale la versión en blanco.
+      version: llevaFoto(modelo, version) && !prendas.length ? 0 : version,
+      diapositivas: [{ texto: t.titulo, prenda: prendas[0]?.code ?? '' }],
+      caption_instagram: t.caption,
+      hashtags: HASHTAGS_BASE,
+    },
+    prendas,
+  };
+}
+
 async function historiasInteraccion(storeId: string, selecciones = 1, conInformativa = true) {
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
   const dia = Math.floor(Date.parse(`${hoy}T00:00:00Z`) / 86400000);
@@ -1330,29 +1353,15 @@ async function historiasInteraccion(storeId: string, selecciones = 1, conInforma
 
   const modelo = INFORMATIVAS[dia % INFORMATIVAS.length]!;
   if (conInformativa && !yaHecha(`interaccion:${hoy}:${modelo}`)) {
-    const t = TEXTOS_INFORMATIVAS[modelo];
+    // Cada una sale día por medio: así las versiones se turnan.
+    const version = Math.floor(dia / INFORMATIVAS.length) % VERSIONES[modelo];
     const prendas: Prenda[] = [];
-    if (modelo === 'grupo' && libres[0]) {
+    if (llevaFoto(modelo, version) && libres[0]) {
       const armada = (await armarPrendas([libres[0].id])).get(libres[0].id);
       if (armada) prendas.push(sinGrupo(armada));
     }
     if (modelo === 'comprar' || prendas.length) {
-      const puesta = prendas[0] && fotoDe(prendas[0], 'modelo');
-      filas.push({
-        store_id: storeId,
-        tipo: 'historia',
-        titulo: t.titulo,
-        origen_id: `interaccion:${hoy}:${modelo}`,
-        datos: {
-          sello: 'interaccion',
-          modelo,
-          puntos: puesta ? { [prendas[0]!.code]: { x: puesta.x, y: puesta.y } } : {},
-          diapositivas: [{ texto: t.titulo, prenda: prendas[0]?.code ?? '' }],
-          caption_instagram: t.caption,
-          hashtags: HASHTAGS_BASE,
-        },
-        prendas,
-      });
+      filas.push({ store_id: storeId, tipo: 'historia', origen_id: `interaccion:${hoy}:${modelo}`, ...contenidoInformativa(modelo, version, prendas) });
     }
   }
   if (!filas.length) return 0;
@@ -1416,10 +1425,30 @@ async function rehacerPendientes(storeId: string) {
   if (filas.length) falla((await admin.from('piezas_contenido').upsert(filas, { onConflict: 'store_id,origen_id', ignoreDuplicates: true })).error);
   const selecciones = preguntas.length ? await historiasInteraccion(storeId, 3, false) : 0;
 
+  // «Cómo comprar» y «Grupo VIP»: mismas frases, diseño nuevo y otra prenda en cada una.
+  let informativas = 0;
+  const porModelo = INFORMATIVAS.map((m) => viejas.filter((p) => String(p.origen_id ?? '').startsWith('interaccion:') && (p.datos as Record<string, unknown>).modelo === m));
+  if (porModelo.some((l) => l.length)) {
+    const ocupadas = new Set((data ?? []).filter((p) => !viejas.includes(p)).flatMap((p) => ((p.prendas ?? []) as Prenda[]).map((x) => x.code)));
+    const libres = (await aLaVenta(storeId)).filter((i) => !ocupadas.has(i.code)).sort(() => Math.random() - 0.5);
+    const opciones = await armarPrendas(libres.slice(0, 20).map((i) => i.id));
+    const conModelo = [...opciones.values()].filter((p) => fotoDe(p, 'modelo')).map(sinGrupo);
+    for (const [k, lista] of porModelo.entries()) {
+      const modelo = INFORMATIVAS[k]!;
+      for (const [n, p] of lista.entries()) {
+        const version = n % VERSIONES[modelo];
+        const prendas = llevaFoto(modelo, version) ? conModelo.splice(0, 1) : [];
+        if (modelo === 'grupo' && !prendas.length) continue;
+        falla((await admin.from('piezas_contenido').update(contenidoInformativa(modelo, version, prendas)).eq('id', p.id).eq('estado', 'borrador')).error);
+        informativas++;
+      }
+    }
+  }
+
   // Recién con las nuevas guardadas salen las viejas (descartadas, no borradas).
   const fuera = [...sueltas, ...preguntas, ...aVenta.filter((p) => !prendaDe(p))].map((p) => p.id as string);
   if (fuera.length) falla((await admin.from('piezas_contenido').update({ estado: 'descartada' }).in('id', fuera).eq('estado', 'borrador')).error);
-  return { ok: true, disponibles: buenas.length, vendidas: filas.length, selecciones, descartadas: fuera.length };
+  return { ok: true, disponibles: buenas.length, vendidas: filas.length, selecciones, informativas, descartadas: fuera.length };
 }
 
 // ── 2. Reseñas de clientes (WhatsApp vía HighLevel) ─────────────────────

@@ -1,5 +1,5 @@
-// Los seis diseños de historia de American Vintage Club (aprobados por el
-// dueño el 01/01). Se dibujan en el celular con las fotos reales: nada de IA.
+// Los diseños de historia de American Vintage Club (aprobados por el
+// dueño el 01/01), más «cómo comprar» y «grupo VIP» en el mismo estilo. Se dibujan en el celular con las fotos reales: nada de IA.
 // Todo lo importante queda entre y=250 y y=1670, donde Instagram no lo tapa.
 
 export interface FotoPrenda {
@@ -20,7 +20,7 @@ export interface PrendaHistoria {
   fotos?: FotoPrenda[];
 }
 
-export type Diseno = 'portada' | 'ficha' | 'diptico' | 'detalle' | 'seleccion' | 'vendidas';
+export type Diseno = 'portada' | 'ficha' | 'diptico' | 'detalle' | 'seleccion' | 'vendidas' | 'comprar' | 'grupo';
 
 const W = 1080;
 const H = 1920;
@@ -342,8 +342,87 @@ async function vendidas(ctx: Ctx, prendas: PrendaHistoria[], frase: string) {
   texto(ctx, 'Lo nuevo sale primero en el grupo VIP. Link en el perfil.', M, 1540 + lista.length * 44, { t: 34, color: '#BBBBBB' });
 }
 
+const PASOS = [
+  ['Mándanos la captura', 'de la prenda que te gustó'],
+  ['Sepárala con S/ 10', 'y queda reservada para ti'],
+  ['Completa el pago', 'tienes hasta 5 días'],
+  ['Recíbela por Shalom', 'enviamos a todo el Perú'],
+] as const;
+
+/** Parte la frase en líneas que entren en `ancho`. */
+function lineasDe(ctx: Ctx, s: string, e: Estilo, ancho: number) {
+  poner(ctx, e, e.t);
+  const lineas: string[] = [];
+  for (const palabra of s.split(' ')) {
+    const junta = lineas.length ? `${lineas.at(-1)} ${palabra}` : palabra;
+    if (lineas.length && ctx.measureText(junta).width <= ancho) lineas[lineas.length - 1] = junta;
+    else lineas.push(palabra);
+  }
+  return lineas;
+}
+
+/** Cómo comprar: 0 en blanco, 1 en negro, 2 con una foto arriba. */
+async function comprar(ctx: Ctx, p: PrendaHistoria | undefined, frase: string, version: number) {
+  const conFoto = version === 2 && p ? await traer(p, 'modelo') : null;
+  const negro = version === 1;
+  const color = negro ? BLANCO : TINTA;
+  const gris = negro ? '#BBBBBB' : '#555555';
+  ctx.fillStyle = negro ? TINTA : BLANCO;
+  ctx.fillRect(0, 0, W, H);
+  let y = 742;
+  let alto = 210;
+  if (conFoto) {
+    cubrir(ctx, conFoto, 0, 0, W, 770, 0.6);
+    velo(ctx, 0, 350, 0.3, 0);
+    tienda(ctx, M, 276, BLANCO);
+    texto(ctx, frase, M - 4, 892, { t: 100, peso: 700, espacio: -4, ancho: W - M * 2 });
+    y = 940;
+    alto = 162;
+  } else {
+    tienda(ctx, M, 276, color);
+    const e: Estilo = { t: 168, peso: 700, espacio: -8, color };
+    lineasDe(ctx, frase, e, W - M * 2).forEach((l, n) => texto(ctx, l, M - 8, 460 + n * 160, { ...e, ancho: W - M * 2 }));
+  }
+  const t = conFoto ? 46 : 56;
+  PASOS.forEach(([a, b], n) => {
+    const arriba = y + n * alto;
+    ctx.fillStyle = color;
+    ctx.fillRect(M, arriba, W - M * 2, 2);
+    texto(ctx, String(n + 1), M - 2, arriba + alto / 2 + t * 0.8, { t: t * 2.1, peso: 700, espacio: -4, color });
+    texto(ctx, a, 220, arriba + alto / 2 - 2, { t, peso: 700, espacio: -1, color });
+    texto(ctx, b, 220, arriba + alto / 2 + t * 0.95, { t: t * 0.72, color: gris });
+  });
+  const fin = y + 4 * alto;
+  ctx.fillStyle = color;
+  ctx.fillRect(M, fin, W - M * 2, 2);
+  texto(ctx, 'WhatsApp 977 815 875', M, fin + 66, { t: 40, peso: 700, color });
+  texto(ctx, 'Link en la bio', W - M, fin + 66, { t: 36, color: gris, derecha: true });
+}
+
+/** Grupo VIP: 0 foto completa, 1 foto arriba y texto en blanco. */
+async function grupo(ctx: Ctx, p: PrendaHistoria, frase: string, version: number) {
+  const foto = await traer(p, 'modelo');
+  const entera = version === 0;
+  cubrir(ctx, foto, 0, 0, W, entera ? H : 1090, entera ? 0.42 : 0.6);
+  velo(ctx, 0, 350, 0.3, 0);
+  tienda(ctx, M, 276, BLANCO);
+  if (entera) {
+    velo(ctx, 760, 1400, 0, 0.62);
+    ctx.fillStyle = 'rgba(0,0,0,0.62)';
+    ctx.fillRect(0, 1400, W, H - 1400);
+  }
+  const color = entera ? BLANCO : TINTA;
+  const e: Estilo = { t: 138, peso: 700, espacio: -6, color };
+  const lineas = lineasDe(ctx, frase, e, W - M * 2);
+  lineas.forEach((l, n) => texto(ctx, l, M - 7, 1490 - (lineas.length - 1 - n) * 132, { ...e, ancho: W - M * 2 }));
+  ctx.fillStyle = color;
+  ctx.fillRect(M, 1550, W - M * 2, 112);
+  texto(ctx, 'Entrar es gratis', M + 32, 1620, { t: 40, peso: 700, color: entera ? TINTA : BLANCO });
+  texto(ctx, 'Toca el link de nuestra bio', W - M - 32, 1620, { t: 36, color: entera ? TINTA : BLANCO, derecha: true });
+}
+
 /** Dibuja la historia completa (1080 × 1920) y la devuelve como JPG. */
-export async function dibujarHistoria(diseno: Diseno, prendas: PrendaHistoria[], frase: string): Promise<string> {
+export async function dibujarHistoria(diseno: Diseno, prendas: PrendaHistoria[], frase: string, version = 0): Promise<string> {
   const lienzo = document.createElement('canvas');
   lienzo.width = W;
   lienzo.height = H;
@@ -353,6 +432,8 @@ export async function dibujarHistoria(diseno: Diseno, prendas: PrendaHistoria[],
   const p = prendas[0];
   if (diseno === 'seleccion') await seleccion(ctx, prendas, frase);
   else if (diseno === 'vendidas') await vendidas(ctx, prendas, frase);
-  else if (p) await { portada, ficha, diptico, detalle }[diseno](ctx, p);
+  else if (diseno === 'comprar') await comprar(ctx, p, frase, version);
+  else if (p && diseno === 'grupo') await grupo(ctx, p, frase, version);
+  else if (p && diseno !== 'grupo') await { portada, ficha, diptico, detalle }[diseno](ctx, p);
   return lienzo.toDataURL('image/jpeg', 0.92);
 }

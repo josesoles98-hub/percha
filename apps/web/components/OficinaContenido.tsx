@@ -43,13 +43,11 @@ interface DatosPublicacion {
    * (cliente contento) o «interaccion» (para que respondan o entren al grupo).
    */
   sello?: 'vendida' | 'disponible' | 'resena' | 'interaccion';
-  /** Historias con prendas: cuál de los seis diseños (ver lib/historias). */
+  /** Historias: cuál de los diseños (ver lib/historias) y, en «comprar» y «grupo», qué versión. */
   diseno?: Diseno;
+  version?: number;
   /** Imágenes ya subidas al aprobar. */
   imagenes?: string[];
-  /** Informativas: cuál es y dónde está la prenda en su foto (0–1000). */
-  modelo?: 'comprar' | 'grupo';
-  puntos?: Record<string, { x: number; y: number }>;
   /** Disponible: número corto (1050) y link a la página de la prenda con el botón «La quiero». */
   numero?: string;
   link?: string | null;
@@ -948,84 +946,6 @@ async function dibujarResena(d: DatosPublicacion, firma: string) {
   return lienzo.toDataURL('image/jpeg', 0.92);
 }
 
-/** Recorta la foto a la proporción pedida, centrada en la prenda (punto 0–1000). */
-function recortar(img: HTMLImageElement, punto: { x: number; y: number } | undefined, r: number, parte = 1) {
-  let w = Math.min(img.width, img.height * r) * parte;
-  let h = w / r;
-  if (h > img.height) {
-    h = img.height;
-    w = h * r;
-  }
-  const px = ((punto?.x ?? 500) / 1000) * img.width;
-  const py = ((punto?.y ?? 550) / 1000) * img.height;
-  const lienzo = document.createElement('canvas');
-  lienzo.width = Math.round(w);
-  lienzo.height = Math.round(h);
-  const sx = Math.max(0, Math.min(img.width - w, px - w / 2));
-  // La prenda queda un poco abajo del centro para que entre la cara.
-  const sy = Math.max(0, Math.min(img.height - h, py - h * 0.62));
-  lienzo.getContext('2d')!.drawImage(img, sx, sy, w, h, 0, 0, w, h);
-  return lienzo;
-}
-
-/** Las dos informativas: cómo comprar y grupo VIP (aprobadas por el dueño el 21/12). */
-async function dibujarInteraccion(d: DatosPublicacion, prendas: PrendaPieza[], firma: string) {
-  const W = 1080;
-  const H = 1920;
-  const { lienzo, ctx } = nuevoLienzo(H);
-  const titulo = sinEmojis(d.diapositivas[0]?.texto ?? '');
-  const imagenes = await Promise.all(prendas.map((p) => cargarImagen([p.foto, p.foto_mediana])));
-  const poner = (n: number, x: number, y: number, w: number, h: number, parte = 1) => {
-    const img = imagenes[n];
-    if (img) foto(ctx, recortar(img, d.puntos?.[prendas[n]!.code], w / h, parte), x, y, w, h);
-  };
-  const papel = { color: COLORES.tinta, italica: true, alinear: 'center' as const };
-  const cabecera = (color: string) => espaciado(ctx, MARCA, W / 2, 110, { tamano: 22, color, alinear: 'center' });
-  const recuadro = (arriba: string, abajo: string) => {
-    ctx.fillStyle = COLORES.crema;
-    ctx.fillRect(90, 1470, W - 180, 150);
-    espaciado(ctx, arriba, W / 2, 1497, { tamano: 20, color: COLORES.gris, alinear: 'center' });
-    escribir(ctx, abajo, 110, 1535, W - 220, 70, { tamano: 54, ...papel });
-  };
-  const pie = (color: string, y = 1725) => {
-    if (firma) espaciado(ctx, firma, W / 2, y, { tamano: 20, color, alinear: 'center' });
-  };
-
-  if (d.modelo === 'comprar') {
-    cabecera(COLORES.gris);
-    escribir(ctx, titulo, 90, 220, W - 180, 130, { tamano: 92, ...papel });
-    const pasos = [
-      ['Mándanos la captura', 'de la prenda que te gustó'],
-      ['Sepárala con S/ 10', 'y queda reservada para ti'],
-      ['Completa el pago', 'tienes hasta 5 días'],
-      ['Recíbela por Shalom', 'enviamos a todo el Perú'],
-    ] as const;
-    pasos.forEach(([a, b], n) => {
-      const y = 430 + n * 275;
-      linea(ctx, 120, y, W - 120);
-      escribir(ctx, String(n + 1), 120, y + 45, 150, 190, { tamano: 150, italica: true, color: COLORES.linea });
-      escribir(ctx, a, 300, y + 62, 680, 80, { tamano: 62, color: COLORES.tinta });
-      escribir(ctx, b, 300, y + 145, 680, 60, { tamano: 40, italica: true, color: COLORES.gris });
-    });
-    linea(ctx, 120, 1530, W - 120);
-    escribir(ctx, 'WhatsApp 977 815 875', 90, 1590, W - 180, 80, { tamano: 58, ...papel });
-    espaciado(ctx, 'Link en la bio', W / 2, 1690, { tamano: 22, color: COLORES.gris, alinear: 'center' });
-  } else {
-    // «grupo»: foto completa con el texto abajo.
-    poner(0, 0, 0, W, H);
-    const velo = ctx.createLinearGradient(0, H * 0.42, 0, H);
-    velo.addColorStop(0, 'rgba(22,20,17,0)');
-    velo.addColorStop(1, 'rgba(22,20,17,0.75)');
-    ctx.fillStyle = velo;
-    ctx.fillRect(0, H * 0.42, W, H * 0.58);
-    cabecera('rgba(255,255,255,0.92)');
-    escribir(ctx, titulo, 90, 1130, W - 180, 270, { tamano: 100, italica: true, color: '#FFFFFF' });
-    recuadro('Entrar es gratis', 'toca el link de nuestra bio');
-    pie('#FFFFFF', 1700);
-  }
-  return lienzo.toDataURL('image/jpeg', 0.92);
-}
-
 async function dibujarDiapositiva(
   tipo: PiezaVista['tipo'],
   diap: { texto: string; prenda: string },
@@ -1034,10 +954,9 @@ async function dibujarDiapositiva(
   datos?: DatosPublicacion,
   prendas: PrendaPieza[] = [],
 ): Promise<string> {
-  if (datos?.diseno) return dibujarHistoria(datos.diseno, prendas, sinEmojis(diap.texto));
+  if (datos?.diseno) return dibujarHistoria(datos.diseno, prendas, sinEmojis(diap.texto), datos.version);
   const firma = usuario ? `@${usuario.replace(/^@/, '')}` : '';
   if (datos?.sello === 'resena') return dibujarResena(datos, firma);
-  if (datos?.sello === 'interaccion') return dibujarInteraccion(datos, prendas, firma);
 
   const W = 1080;
   const H = tipo === 'historia' ? 1920 : 1350;
