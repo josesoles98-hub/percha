@@ -278,7 +278,7 @@ export function OficinaContenido({
   /** «Aprobar todas las historias» de un toque (pedido de la dueña 19/12). */
   async function aprobarHistorias() {
     const historias = visibles.filter((p) => p.tipo === 'historia');
-    if (historias.some((p) => !IMAGENES.get(p.id)?.length)) return mostrar('Espera un segundo a que carguen las imágenes');
+    if (historias.some((p) => !IMAGENES.get(p.id)?.length)) return mostrar('Espera a que terminen de cargar las imágenes');
     setOcupado('todas');
     let bien = 0;
     for (const p of historias) if (await guardarEstado(p, 'aprobada')) bien++;
@@ -750,6 +750,17 @@ const MARCA = 'AMERICAN VINTAGE CLUB';
 
 /** Imágenes ya dibujadas de cada pieza (id → data URLs): las usa «Aprobar» para subirlas. */
 const IMAGENES = new Map<string, string[]>();
+/** Con qué datos se dibujó cada una: al refrescar la pantalla no se dibuja de nuevo lo que no cambió. */
+const DIBUJADA_CON = new Map<string, string>();
+
+// Las piezas se dibujan de una en una: con 80 por revisar, abrir todas las
+// fotos grandes a la vez deja sin memoria al iPhone.
+let cola: Promise<unknown> = Promise.resolve();
+function enCola<T>(tarea: () => Promise<T>): Promise<T> {
+  const turno = cola.then(tarea);
+  cola = turno.catch((e) => console.error('dibujar historia', e));
+  return turno;
+}
 
 /** Quita emojis: en una imagen elegante sobran (en el caption sí van). */
 function sinEmojis(texto: string) {
@@ -1122,12 +1133,20 @@ function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) 
   useEffect(() => {
     if (subidas) return;
     let vivo = true;
-    void Promise.all(
-      d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d, p.prendas)),
-    ).then((urls) => {
-      IMAGENES.set(p.id, urls);
+    const clave = JSON.stringify([d, p.prendas, firma]);
+    void enCola(async () => {
+      if (!vivo) return;
+      let urls = DIBUJADA_CON.get(p.id) === clave ? IMAGENES.get(p.id) : undefined;
+      if (!urls) {
+        urls = [];
+        for (const diap of d.diapositivas) {
+          urls.push(await dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d, p.prendas));
+        }
+        IMAGENES.set(p.id, urls);
+        DIBUJADA_CON.set(p.id, clave);
+      }
       if (vivo) setDibujadas(urls);
-    });
+    }).catch(() => undefined);
     return () => {
       vivo = false;
     };
