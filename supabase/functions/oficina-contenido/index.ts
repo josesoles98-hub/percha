@@ -1084,6 +1084,9 @@ function repartirDisenos(prendas: Prenda[]): Diseno[] {
 // ── 1a. Historias VENDIDAS: una sola con las ventas del día ─────────────
 
 const VENDIDAS_POR_HISTORIA = 4;
+const VENDIDAS_POR_DIA = 5;
+/** Con estas historias de vendidas esperando turno (dos días), esa noche no se hacen más. */
+const VENDIDAS_EN_ESPERA = 4;
 
 function filaVendidas(storeId: string, origen: string, prendas: Prenda[]) {
   return {
@@ -1102,52 +1105,85 @@ function filaVendidas(storeId: string, origen: string, prendas: Prenda[]) {
   };
 }
 
-async function vendidas(storeId: string) {
-  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
-  const { data: items } = await admin
+/** Lo que ya tiene historia: qué espera turno y cuándo salió (o se hizo) cada prenda por última vez. */
+async function historial(storeId: string, origen: string) {
+  const { data, error } = await admin
+    .from('piezas_contenido')
+    .select('estado, prendas, created_at, programada:datos->>programada_at')
+    .eq('store_id', storeId)
+    .eq('tipo', 'historia')
+    .like('origen_id', origen)
+    .gte('created_at', new Date(Date.now() - 45 * 86400000).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1000);
+  if (error) throw error;
+  const enEspera = (data ?? []).filter((h) => !h.programada && (h.estado === 'borrador' || h.estado === 'aprobada'));
+  const ultima = new Map<string, number>();
+  for (const h of data ?? []) {
+    // Las descartadas no llegaron a salir: no cuentan para la rotación.
+    if (h.estado === 'descartada') continue;
+    const cuando = Date.parse((h.programada as string | null) ?? (h.created_at as string));
+    for (const p of (h.prendas ?? []) as Prenda[]) ultima.set(p.code, Math.max(ultima.get(p.code) ?? 0, cuando));
+  }
+  return { enEspera, ultima, esperan: new Set(enEspera.flatMap((h) => ((h.prendas ?? []) as Prenda[]).map((p) => p.code))) };
+}
+
+/** Las vendidas que tocan hoy: primero las que nunca salieron, luego las que hace más tiempo no salen. */
+async function elegirVendidas(storeId: string, enEsperaMax = VENDIDAS_EN_ESPERA) {
+  const { enEspera, ultima, esperan } = await historial(storeId, 'vendida%');
+  if (enEspera.length >= enEsperaMax) return [];
+  const { data: items, error } = await admin
     .from('items')
     .select('id, code')
     .eq('store_id', storeId)
     .eq('status', 'sold')
     .eq('con_modelo', true)
     .is('deleted_at', null)
-    .gte('sold_at', new Date(Date.now() - 3 * 86400000).toISOString())
+    .gte('sold_at', new Date(Date.now() - 30 * 86400000).toISOString())
     .order('sold_at', { ascending: false })
-    .limit(40);
-  if (!items?.length) return 0;
-
-  const { data: hechas } = await admin
-    .from('piezas_contenido')
-    .select('prendas')
-    .eq('store_id', storeId)
-    .like('origen_id', 'vendida%')
-    .gte('created_at', new Date(Date.now() - 15 * 86400000).toISOString());
-  const ya = new Set((hechas ?? []).flatMap((h) => ((h.prendas ?? []) as Prenda[]).map((p) => p.code)));
-
-  // Solo con foto de modelo y de marca reconocida: es lo que luce en Instagram.
-  const candidatas = items.filter((i) => !ya.has(i.code as string));
-  if (!candidatas.length) return 0;
-  const { data: vista } = await admin.from('items_view').select('id, brand_name').in('id', candidatas.map((i) => i.id as string));
-  const conMarca = new Set((vista ?? []).filter((v) => marcaReconocida(v.brand_name as string | null)).map((v) => v.id as string));
-  const ids = candidatas.map((i) => i.id as string).filter((id) => conMarca.has(id)).slice(0, VENDIDAS_POR_HISTORIA + 2);
-  const armadas = await armarPrendas(ids);
-  const prendas = ids.flatMap((id) => (armadas.has(id) ? [sinGrupo(armadas.get(id)!)] : [])).slice(0, VENDIDAS_POR_HISTORIA);
-  if (!prendas.length) return 0;
-  const { error } = await admin
-    .from('piezas_contenido')
-    .upsert([filaVendidas(storeId, `vendidas:${hoy}`, prendas)], { onConflict: 'store_id,origen_id', ignoreDuplicates: true });
+    .limit(200);
   if (error) throw error;
-  return 1;
+  const libres = (items ?? []).filter((i) => !esperan.has(i.code as string) && (ultima.get(i.code as string) ?? 0) < Date.now() - 10 * 86400000);
+  if (!libres.length) return [];
+  // Solo con foto de modelo y de marca reconocida: es lo que luce en Instagram.
+  const { data: vista } = await admin.from('items_view').select('id, brand_name').in('id', libres.map((i) => i.id as string));
+  const conMarca = new Set((vista ?? []).filter((v) => marcaReconocida(v.brand_name as string | null)).map((v) => v.id as string));
+  return libres
+    .filter((i) => conMarca.has(i.id as string))
+    .sort((x, y) => (ultima.get(x.code as string) ?? 0) - (ultima.get(y.code as string) ?? 0))
+    .map((i) => ({ id: i.id as string, code: i.code as string }));
+}
+
+/** Cinco vendidas al día, en dos historias (3 y 2). */
+async function vendidas(storeId: string) {
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  // Dos de más, por si alguna es un gorro o no tiene fotos.
+  const ids = (await elegirVendidas(storeId)).slice(0, VENDIDAS_POR_DIA + 2).map((i) => i.id);
+  if (!ids.length) return 0;
+  const armadas = await armarPrendas(ids);
+  const prendas = ids.flatMap((id) => (armadas.has(id) ? [sinGrupo(armadas.get(id)!)] : [])).slice(0, VENDIDAS_POR_DIA);
+  if (!prendas.length) return 0;
+  const grupos = prendas.length > VENDIDAS_POR_HISTORIA ? [prendas.slice(0, 3), prendas.slice(3)] : [prendas];
+  const { error } = await admin.from('piezas_contenido').upsert(
+    grupos.map((g, n) => filaVendidas(storeId, `vendidas:${hoy}${n ? `:${n + 1}` : ''}`, g)),
+    { onConflict: 'store_id,origen_id', ignoreDuplicates: true },
+  );
+  if (error) throw error;
+  return grupos.length;
 }
 
 // ── 1b. Historias DISPONIBLE: prendas a la venta, con foto de modelo ────
 
 const APP_URL = (Deno.env.get('PERCHA_URL') ?? 'https://tienda-app-omega.vercel.app').replace(/\/$/, '');
 
-/** Historias que se preparan cada noche (21/12: en Instagram siempre debe haber unas 10 al día; sobran para elegir). */
-const HISTORIAS_POR_DIA = 14;
-/** Una prenda no vuelve a salir en historia antes de estos días. */
-const DIAS_SIN_REPETIR = 10;
+/** Pedido del dueño (01/01/2027): 20 prendas disponibles al día, siempre rotando. */
+const DISPONIBLES_POR_DIA = 20;
+/** Cuántas disponibles pueden quedar esperando turno: un día y medio. */
+const DISPONIBLES_EN_ESPERA = 30;
+/** Una prenda no vuelve a salir en historia antes de estos días (hay unas 80 que pueden rotar). */
+const DIAS_SIN_REPETIR = 2;
+/** Las de selección no repiten prenda antes de estos días. */
+const DIAS_SIN_REPETIR_SELECCION = 10;
 
 /** Número corto del código: PR-001050 → 1050. */
 function numeroCorto(code: string) {
@@ -1204,23 +1240,20 @@ async function aLaVenta(storeId: string) {
   });
 }
 
-async function disponibles(storeId: string, cuantas: number) {
-  if (cuantas <= 0) return 0;
-  const { data: recientes } = await admin
-    .from('piezas_contenido')
-    .select('origen_id')
-    .eq('store_id', storeId)
-    .like('origen_id', 'disponible:%')
-    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR * 86400000).toISOString());
-  const yaSalio = new Set((recientes ?? []).map((r) => String(r.origen_id).split(':')[1]));
-  const candidatas = (await aLaVenta(storeId)).filter((i) => !yaSalio.has(i.code));
-  if (!candidatas.length) return 0;
+/** Las disponibles que tocan hoy: primero las que nunca salieron, luego las que hace más tiempo no salen. */
+async function elegirDisponibles(storeId: string, enEsperaMax = DISPONIBLES_EN_ESPERA) {
+  const [{ enEspera, ultima, esperan }, venta] = await Promise.all([historial(storeId, 'disponible:%'), aLaVenta(storeId)]);
+  const cuantas = Math.min(DISPONIBLES_POR_DIA, enEsperaMax - enEspera.length);
+  if (cuantas <= 0) return [];
+  return venta
+    .filter((i) => !esperan.has(i.code) && (ultima.get(i.code) ?? 0) < Date.now() - DIAS_SIN_REPETIR * 86400000)
+    .sort((x, y) => (ultima.get(x.code) ?? 0) - (ultima.get(y.code) ?? 0))
+    .slice(0, cuantas);
+}
 
-  // Mitad de lo más nuevo y mitad al azar del resto, para que rote todo el stock.
-  const nuevas = Math.ceil(cuantas / 2);
-  const elegidas = candidatas.slice(0, nuevas);
-  const resto = candidatas.slice(nuevas).sort(() => Math.random() - 0.5);
-  elegidas.push(...resto.slice(0, cuantas - elegidas.length));
+async function disponibles(storeId: string) {
+  const elegidas = await elegirDisponibles(storeId);
+  if (!elegidas.length) return 0;
 
   const [armadas, slug] = await Promise.all([armarPrendas(elegidas.map((i) => i.id)), catalogoDe(storeId)]);
   const prendas = elegidas.flatMap((i) => (armadas.has(i.id) ? [sinGrupo(armadas.get(i.id)!)] : []));
@@ -1288,7 +1321,7 @@ async function historiasInteraccion(storeId: string, selecciones = 1, conInforma
     .select('origen_id, prendas, titulo')
     .eq('store_id', storeId)
     .or('origen_id.like.interaccion:%,origen_id.like.disponible:%')
-    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR * 86400000).toISOString())
+    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR_SELECCION * 86400000).toISOString())
     .order('created_at', { ascending: false })
     .limit(400);
   // Ni las que salieron en otra de estas, ni las que ya van hoy en «Disponible».
@@ -1722,12 +1755,18 @@ async function resenas(storeId: string): Promise<{ creadas: number; nota: string
 async function diaria(storeId: string, conAviso: boolean) {
   try {
     const [nVendidas, r] = await Promise.all([vendidas(storeId), resenas(storeId)]);
-    // Lo que no llenan las vendidas lo llenan prendas disponibles (mínimo 3 al día);
-    // 2 lugares son para las historias que buscan respuesta o entrada al grupo.
-    const nDisponibles = await disponibles(storeId, Math.max(3, HISTORIAS_POR_DIA - 2 - nVendidas));
+    const nDisponibles = await disponibles(storeId);
     let nInteraccion = 0;
     try {
-      nInteraccion = await historiasInteraccion(storeId);
+      const { data: espera } = await admin
+        .from('piezas_contenido')
+        .select('diseno:datos->>diseno')
+        .eq('store_id', storeId)
+        .like('origen_id', 'interaccion:%')
+        .in('estado', ['borrador', 'aprobada'])
+        .is('datos->>programada_at', null);
+      const selecciones = (espera ?? []).filter((e) => e.diseno === 'seleccion').length;
+      nInteraccion = await historiasInteraccion(storeId, selecciones < 3 ? 1 : 0, (espera ?? []).length - selecciones < 3);
     } catch (e) {
       console.error('interaccion', textoDeError(e));
     }
@@ -1735,8 +1774,8 @@ async function diaria(storeId: string, conAviso: boolean) {
     if (conAviso && total) {
       const partes = [
         nDisponibles ? `${nDisponibles} historias de disponibles` : '',
-        nVendidas ? 'las vendidas del día' : '',
-        nInteraccion ? `${nInteraccion} para que respondan` : '',
+        nVendidas ? `${nVendidas} de vendidas` : '',
+        nInteraccion ? `${nInteraccion} de relleno` : '',
         r.creadas ? `${r.creadas} reseñas` : '',
       ]
         .filter(Boolean)
@@ -1744,10 +1783,12 @@ async function diaria(storeId: string, conAviso: boolean) {
       await admin.from('notifications').insert({
         store_id: storeId,
         type: 'oficina_contenido',
-        title: `🎬 ${partes} por revisar`,
-        body: 'Están en Más → Oficina de contenido.',
+        title: `🎬 Listo: ${partes}`,
+        body: r.creadas
+          ? 'Salen solas mañana. Las reseñas esperan tu aprobación en Más → Oficina de contenido.'
+          : 'Salen solas mañana en Instagram. Puedes verlas en Más → Oficina de contenido.',
       });
-      await avisar(storeId, '🎬 Historias nuevas', `${partes} por revisar`);
+      await avisar(storeId, '🎬 Historias de mañana', r.creadas ? `${partes}. Las reseñas esperan tu aprobación.` : partes);
     }
     return { ok: true, vendidas: nVendidas, disponibles: nDisponibles, interaccion: nInteraccion, resenas: r.creadas, nota: r.nota };
   } catch (e) {
@@ -2014,7 +2055,10 @@ Deno.serve(async (req) => {
     const resultados = [];
     for (const aj of (tiendas ?? []) as Ajustes[]) {
       resultados.push(
-        peticion.tipo === 'diaria'
+        // Solo dice qué prendas elegiría, como si no hubiera ninguna esperando turno; no crea nada.
+        peticion.tipo === 'diaria_prueba'
+          ? { disponibles: (await elegirDisponibles(aj.store_id, Infinity)).map((i) => i.code), vendidas: (await elegirVendidas(aj.store_id, Infinity)).map((i) => i.code) }
+          : peticion.tipo === 'diaria'
           ? await diaria(aj.store_id, true)
           : peticion.tipo === 'rehacer'
             ? await rehacerPendientes(aj.store_id).catch((e) => ({ ok: false, error: textoDeError(e) }))
