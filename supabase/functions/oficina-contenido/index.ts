@@ -29,6 +29,7 @@
 //
 // Secretos: APIFY_TOKEN (opcional), ANTHROPIC_API_KEY, HIGHLEVEL_TOKEN (reseñas).
 
+import { Buffer } from 'node:buffer';
 import Anthropic from 'npm:@anthropic-ai/sdk@1.14.0';
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3';
@@ -968,6 +969,15 @@ const ESQUEMA_FOTOS = {
   },
 };
 
+/** La foto va dentro del mensaje: por enlace, la IA solo abre 100 por minuto y el resto falla. */
+async function fotoParaIA(url: string) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`foto ${res.status}`);
+  const tipo = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0] as 'image/jpeg';
+  const data = Buffer.from(await res.arrayBuffer()).toString('base64');
+  return { type: 'image' as const, source: { type: 'base64' as const, media_type: tipo, data } };
+}
+
 async function mirarFotos(nombre: string, marca: string | null, fotos: { url: string; mediana: string | null }[]): Promise<FotoPrenda[]> {
   // Si la IA falla, vale el orden de siempre: modelo, sola, de cerca.
   const porOrden = fotos.map((f, n) => ({
@@ -985,7 +995,7 @@ async function mirarFotos(nombre: string, marca: string | null, fotos: { url: st
         {
           role: 'user',
           content: [
-            ...fotos.map((f) => ({ type: 'image' as const, source: { type: 'url' as const, url: f.mediana ?? f.url } })),
+            ...(await Promise.all(fotos.map((f) => fotoParaIA(f.mediana ?? f.url)))),
             {
               type: 'text',
               text: `Son ${fotos.length} fotos de la misma prenda en venta: ${nombre}${marca ? ` de la marca ${marca}` : ''}. Por cada foto, en orden, di su clase: «modelo» si una persona la lleva puesta, «sola» si se ve la prenda entera y extendida sin persona, «detalle» si es de cerca o la prenda sale doblada o cortada. Y da el punto donde está el centro de ESA prenda (no otra ropa que lleve la persona): x de 0 (izquierda) a 1000 (derecha), y de 0 (arriba) a 1000 (abajo).`,
