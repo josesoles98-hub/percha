@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { cargarImagen, dibujarHistoria, type Diseno, type FotoPrenda } from '@/lib/historias';
 import { createClient } from '@/lib/supabase/client';
 import { useToast, vibrar } from './Toast';
 
@@ -17,6 +18,9 @@ export interface PrendaPieza {
   con_modelo: boolean;
   foto: string | null;
   foto_mediana: string | null;
+  /** Historias: nombre según la ficha y cada foto con lo que muestra. */
+  nombre?: string;
+  fotos?: FotoPrenda[];
 }
 
 interface DatosVideo {
@@ -39,16 +43,18 @@ interface DatosPublicacion {
    * (cliente contento) o «interaccion» (para que respondan o entren al grupo).
    */
   sello?: 'vendida' | 'disponible' | 'resena' | 'interaccion';
-  /** Interacción: cuál de los cinco modelos y dónde está cada prenda en su foto (0–1000). */
-  modelo?: 'cual' | 'precio' | 'talla' | 'comprar' | 'grupo';
+  /** Historias con prendas: cuál de los seis diseños (ver lib/historias). */
+  diseno?: Diseno;
+  /** Imágenes ya subidas al aprobar. */
+  imagenes?: string[];
+  /** Informativas: cuál es y dónde está la prenda en su foto (0–1000). */
+  modelo?: 'comprar' | 'grupo';
   puntos?: Record<string, { x: number; y: number }>;
   /** Disponible: número corto (1050) y link a la página de la prenda con el botón «La quiero». */
   numero?: string;
   link?: string | null;
   /** Disponible: texto listo para el estado de WhatsApp (con el link). */
   texto_whatsapp?: string;
-  /** Disponible: dónde está la prenda en la foto (0–1000) para la flecha a mano. */
-  flecha?: { x: number; y: number; prenda: string; genero: 'm' | 'f' } | null;
   cita?: string;
   ciudad?: string;
   foto?: string | null;
@@ -742,70 +748,8 @@ const SERIF = 'ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roma
 const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const MARCA = 'AMERICAN VINTAGE CLUB';
 
-/** Logo de cada marca (public/logos, bajados de Wikimedia Commons el 19/12). */
-const LOGOS: [RegExp, string][] = [
-  [/jordan/i, 'jordan'],
-  [/nike/i, 'nike'],
-  [/adidas/i, 'adidas'],
-  [/under ?armou?r/i, 'under-armour'],
-  [/champion/i, 'champion'],
-  [/puma/i, 'puma'],
-  [/fila/i, 'fila'],
-  [/reebok/i, 'reebok'],
-  [/asics/i, 'asics'],
-  [/tommy|hilfiger/i, 'tommy-hilfiger'],
-  [/lacoste/i, 'lacoste'],
-  [/ralph lauren|polo by ralph/i, 'ralph-lauren'],
-  [/calvin klein/i, 'calvin-klein'],
-  [/columbia/i, 'columbia'],
-  [/north face/i, 'the-north-face'],
-  [/carhartt/i, 'carhartt'],
-  [/harley/i, 'harley-davidson'],
-  [/\bnfl\b/i, 'nfl'],
-  [/\bnba\b/i, 'nba'],
-  [/\bmlb\b/i, 'mlb'],
-];
-
-function logoDe(marca: string | null) {
-  if (!marca) return null;
-  const hallado = LOGOS.find(([re]) => re.test(marca));
-  return hallado ? `/logos/${hallado[1]}.svg` : null;
-}
-
-/** Logo a color sobre una placa crema, alineado a la izquierda. Devuelve true si lo dibujó. */
-async function ponerLogo(ctx: CanvasRenderingContext2D, marca: string | null, x: number, y: number) {
-  const url = logoDe(marca);
-  const img = url ? await cargarImagen([url]) : null;
-  if (!img || !img.width || !img.height) return false;
-  const maxW = 300;
-  const maxH = 84;
-  const escala = Math.min(maxW / img.width, maxH / img.height);
-  const w = img.width * escala;
-  const h = img.height * escala;
-  const pad = 26;
-  ctx.fillStyle = COLORES.crema;
-  ctx.fillRect(x, y, w + pad * 2, maxH + pad * 2);
-  ctx.drawImage(img, x + pad, y + pad + (maxH - h) / 2, w, h);
-  return true;
-}
-
 /** Imágenes ya dibujadas de cada pieza (id → data URLs): las usa «Aprobar» para subirlas. */
 const IMAGENES = new Map<string, string[]>();
-
-function cargarImagen(urls: (string | null)[]): Promise<HTMLImageElement | null> {
-  const lista = urls.filter((u): u is string => Boolean(u));
-  return new Promise((resolver) => {
-    const intentar = (n: number) => {
-      if (n >= lista.length) return resolver(null);
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolver(img);
-      img.onerror = () => intentar(n + 1);
-      img.src = lista[n]!;
-    };
-    intentar(0);
-  });
-}
 
 /** Quita emojis: en una imagen elegante sobran (en el caption sí van). */
 function sinEmojis(texto: string) {
@@ -827,11 +771,6 @@ function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement | HTMLCanvasE
   const sx = (img.width - sw) / 2;
   const sy = (img.height - sh) / 2.6;
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
-  /** Lleva un punto de la foto original (0–1000) al lienzo. */
-  const ubicar = (u: number, v: number) => ({
-    x: x + ((u / 1000) * img.width - sx) * escala,
-    y: y + ((v / 1000) * img.height - sy) * escala,
-  });
   try {
     const datos = ctx.getImageData(x, y, w, h);
     const p = datos.data;
@@ -852,89 +791,6 @@ function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement | HTMLCanvasE
   } catch {
     /* si el navegador no deja leer la foto, queda sin tratamiento */
   }
-  return ubicar;
-}
-
-const A_MANO = '"Bradley Hand", "Segoe Print", "Comic Sans MS", cursive';
-
-/**
- * Flecha blanca dibujada «a mano» (tipo Pinterest) que señala la prenda, con
- * una nota escrita al lado: «esta casaca / es la tuya». Va entre la etiqueta
- * de arriba y el logo, en el lado de la foto donde hay más espacio.
- */
-function flechaAMano(
-  ctx: CanvasRenderingContext2D,
-  punto: { x: number; y: number },
-  flecha: NonNullable<DatosPublicacion['flecha']>,
-  W: number,
-) {
-  // Un azar fijo por prenda: la misma historia sale igual cada vez que se dibuja.
-  let semilla = Math.round(flecha.x * 7 + flecha.y * 13) || 1;
-  const azar = () => {
-    semilla = (semilla * 16807) % 2147483647;
-    return semilla / 2147483647 - 0.5;
-  };
-  const objetivo = { x: Math.min(W - 150, Math.max(150, punto.x)), y: Math.min(1020, Math.max(420, punto.y)) };
-  const derecha = objetivo.x < W / 2; // la nota va al lado contrario de la prenda
-  const lado = derecha ? 1 : -1;
-  const centroNota = { x: derecha ? W - 250 : 250, y: Math.max(330, objetivo.y - 300) };
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.35)';
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  // La nota, un poco inclinada.
-  // Las comunes van fijas (la IA a veces se equivoca con «este/esta»).
-  const f = /^(casaca|polera|camisa|chompa|chaqueta|camiseta|sudadera|chamarra|falda|bermuda)s?$/.test(flecha.prenda)
-    ? true
-    : /^(polo|hoodie|chaleco|short|pantal[oó]n|buzo|jean|cortaviento|blazer|saco|su[eé]ter)s?$/.test(flecha.prenda)
-      ? false
-      : flecha.genero === 'f';
-  const lineas = [`${f ? 'esta' : 'este'} ${flecha.prenda}`, `es ${f ? 'la' : 'el'} ${f ? 'tuya' : 'tuyo'}`];
-  let tamano = 92;
-  ctx.font = `bold ${tamano}px ${A_MANO}`;
-  const ancho = Math.max(...lineas.map((l) => ctx.measureText(l).width));
-  if (ancho > 440) tamano = Math.floor((tamano * 440) / ancho);
-  ctx.font = `bold ${tamano}px ${A_MANO}`;
-  ctx.translate(centroNota.x, centroNota.y);
-  ctx.rotate(-0.06 * lado);
-  lineas.forEach((l, i) => ctx.fillText(l, i * 18 * lado, i * tamano * 1.05));
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-
-  // La flecha: curva desde debajo de la nota hasta el borde de la prenda.
-  const inicio = { x: centroNota.x - lado * 40, y: centroNota.y + tamano * 1.05 + 70 };
-  const punta = { x: objetivo.x + lado * 95, y: objetivo.y };
-  const c1 = { x: inicio.x + lado * 30, y: inicio.y + (punta.y - inicio.y) * 0.75 + 40 };
-  const c2 = { x: punta.x + lado * 150, y: punta.y + 60 };
-  const puntos: { x: number; y: number }[] = [];
-  for (let i = 0; i <= 60; i++) {
-    const t = i / 60;
-    const u = 1 - t;
-    puntos.push({
-      x: u ** 3 * inicio.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t ** 3 * punta.x + azar() * 2.4,
-      y: u ** 3 * inicio.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t ** 3 * punta.y + azar() * 2.4,
-    });
-  }
-  ctx.lineWidth = 9;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  puntos.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.stroke();
-  const fin = puntos[puntos.length - 1]!;
-  const antes = puntos[puntos.length - 7]!;
-  const angulo = Math.atan2(fin.y - antes.y, fin.x - antes.x);
-  for (const giro of [2.55, -2.55]) {
-    ctx.beginPath();
-    ctx.moveTo(fin.x, fin.y);
-    ctx.lineTo(fin.x + 58 * Math.cos(angulo + giro), fin.y + 58 * Math.sin(angulo + giro));
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 function partirTexto(ctx: CanvasRenderingContext2D, texto: string, ancho: number) {
@@ -1101,7 +957,7 @@ function recortar(img: HTMLImageElement, punto: { x: number; y: number } | undef
   return lienzo;
 }
 
-/** Los cinco modelos que buscan respuesta o entrada al grupo (aprobados por el dueño el 21/12). */
+/** Las dos informativas: cómo comprar y grupo VIP (aprobadas por el dueño el 21/12). */
 async function dibujarInteraccion(d: DatosPublicacion, prendas: PrendaPieza[], firma: string) {
   const W = 1080;
   const H = 1920;
@@ -1124,46 +980,7 @@ async function dibujarInteraccion(d: DatosPublicacion, prendas: PrendaPieza[], f
     if (firma) espaciado(ctx, firma, W / 2, y, { tamano: 20, color, alinear: 'center' });
   };
 
-  if (d.modelo === 'cual') {
-    cabecera(COLORES.gris);
-    escribir(ctx, titulo, 90, 165, W - 180, 130, { tamano: 100, ...papel });
-    prendas.slice(0, 2).forEach((p, n) => {
-      const y = 330 + n * 650;
-      poner(n, 60, y, 960, 620);
-      ctx.fillStyle = COLORES.crema;
-      ctx.fillRect(60, y, 130, 130);
-      escribir(ctx, String(n + 1), 60, y + 18, 130, 105, { tamano: 88, ...papel });
-      ctx.fillStyle = COLORES.papel;
-      ctx.fillRect(60, y + 540, 960, 80);
-      espaciado(ctx, datosPrenda(p), 90, y + 568, { tamano: 24, color: COLORES.tinta, espacio: 5 });
-      escribir(ctx, `S/ ${p.precio}`, 90, y + 552, 900, 60, { tamano: 46, color: COLORES.tinta, alinear: 'right' });
-    });
-    escribir(ctx, 'Responde esta historia con 1 o 2', 90, 1635, W - 180, 70, { tamano: 54, ...papel });
-    pie(COLORES.gris);
-  } else if (d.modelo === 'talla') {
-    cabecera(COLORES.gris);
-    escribir(ctx, titulo, 90, 160, W - 180, 130, { tamano: 104, ...papel });
-    prendas.slice(0, 4).forEach((p, n) => {
-      const x = 60 + (n % 2) * 490;
-      const y = 320 + Math.floor(n / 2) * 640;
-      poner(n, x, y, 470, 500, 0.82);
-      escribir(ctx, (p.marca ?? '').toUpperCase(), x, y + 518, 470, 28, {
-        tamano: 24,
-        peso: 500,
-        familia: SANS,
-        color: COLORES.tinta,
-      });
-      escribir(ctx, `S/ ${p.precio}`, x, y + 550, 470, 50, { tamano: 42, color: COLORES.tinta });
-      escribir(ctx, `nº ${Number(p.code.replace(/\D/g, ''))}`, x, y + 554, 470, 50, {
-        tamano: 34,
-        italica: true,
-        color: COLORES.gris,
-        alinear: 'right',
-      });
-    });
-    escribir(ctx, 'Escribe «quiero» y el número', 90, 1630, W - 180, 70, { tamano: 54, ...papel });
-    pie(COLORES.gris);
-  } else if (d.modelo === 'comprar') {
+  if (d.modelo === 'comprar') {
     cabecera(COLORES.gris);
     escribir(ctx, titulo, 90, 220, W - 180, 130, { tamano: 92, ...papel });
     const pasos = [
@@ -1183,7 +1000,7 @@ async function dibujarInteraccion(d: DatosPublicacion, prendas: PrendaPieza[], f
     escribir(ctx, 'WhatsApp 977 815 875', 90, 1590, W - 180, 80, { tamano: 58, ...papel });
     espaciado(ctx, 'Link en la bio', W / 2, 1690, { tamano: 22, color: COLORES.gris, alinear: 'center' });
   } else {
-    // «precio» y «grupo»: foto completa con el texto abajo.
+    // «grupo»: foto completa con el texto abajo.
     poner(0, 0, 0, W, H);
     const velo = ctx.createLinearGradient(0, H * 0.42, 0, H);
     velo.addColorStop(0, 'rgba(22,20,17,0)');
@@ -1191,16 +1008,8 @@ async function dibujarInteraccion(d: DatosPublicacion, prendas: PrendaPieza[], f
     ctx.fillStyle = velo;
     ctx.fillRect(0, H * 0.42, W, H * 0.58);
     cabecera('rgba(255,255,255,0.92)');
-    if (d.modelo === 'precio') {
-      const p = prendas[0];
-      await ponerLogo(ctx, p?.marca ?? null, 90, 1080);
-      escribir(ctx, titulo, 90, 1245, W - 180, 120, { tamano: 88, italica: true, color: '#FFFFFF' });
-      if (p) espaciado(ctx, datosPrenda(p), 90, 1385, { tamano: 26, color: '#FFFFFF' });
-      recuadro('Adivina el precio', 'responde con tu número: S/ ___');
-    } else {
-      escribir(ctx, titulo, 90, 1130, W - 180, 270, { tamano: 100, italica: true, color: '#FFFFFF' });
-      recuadro('Entrar es gratis', 'toca el link de nuestra bio');
-    }
+    escribir(ctx, titulo, 90, 1130, W - 180, 270, { tamano: 100, italica: true, color: '#FFFFFF' });
+    recuadro('Entrar es gratis', 'toca el link de nuestra bio');
     pie('#FFFFFF', 1700);
   }
   return lienzo.toDataURL('image/jpeg', 0.92);
@@ -1214,6 +1023,7 @@ async function dibujarDiapositiva(
   datos?: DatosPublicacion,
   prendas: PrendaPieza[] = [],
 ): Promise<string> {
+  if (datos?.diseno) return dibujarHistoria(datos.diseno, prendas, sinEmojis(diap.texto));
   const firma = usuario ? `@${usuario.replace(/^@/, '')}` : '';
   if (datos?.sello === 'resena') return dibujarResena(datos, firma);
   if (datos?.sello === 'interaccion') return dibujarInteraccion(datos, prendas, firma);
@@ -1225,7 +1035,7 @@ async function dibujarDiapositiva(
   const texto = sinEmojis(diap.texto);
 
   if (tipo === 'historia' && img) {
-    const ubicar = foto(ctx, img, 0, 0, W, H);
+    foto(ctx, img, 0, 0, W, H);
     // Velo suave abajo para leer el texto, sin oscurecer la prenda.
     const velo = ctx.createLinearGradient(0, H * 0.5, 0, H);
     velo.addColorStop(0, 'rgba(22,20,17,0)');
@@ -1234,57 +1044,13 @@ async function dibujarDiapositiva(
     ctx.fillRect(0, H * 0.5, W, H * 0.5);
     espaciado(ctx, MARCA, W / 2, 96, { tamano: 22, color: 'rgba(255,255,255,0.92)', alinear: 'center' });
 
-    if (datos?.sello === 'vendida') {
-      // Etiqueta arriba, bajo la marca: así no tapa la cara del modelo ni la prenda.
-      ctx.fillStyle = COLORES.crema;
-      ctx.fillRect(W / 2 - 230, 160, 460, 104);
-      espaciado(ctx, 'Vendida', W / 2, 190, { tamano: 44, color: COLORES.tinta, alinear: 'center', espacio: 22, peso: 400 });
-    }
-    if (datos?.sello === 'disponible') {
-      // Etiqueta de contorno fino (la de «vendida» es rellena): se lee como «a la venta».
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(W / 2 - 210, 160, 420, 90);
-      espaciado(ctx, 'Disponible', W / 2, 186, { tamano: 36, color: '#FFFFFF', alinear: 'center', espacio: 16, peso: 400 });
-      if (datos.flecha) flechaAMano(ctx, ubicar(datos.flecha.x, datos.flecha.y), datos.flecha, W);
-      await ponerLogo(ctx, prenda?.marca ?? null, 90, 1090);
-      escribir(ctx, texto, 90, 1250, W - 180, 110, { tamano: 76, italica: true, color: '#FFFFFF' });
-      if (prenda) {
-        espaciado(ctx, datosPrenda(prenda), 90, 1390, { tamano: 26, color: 'rgba(255,255,255,0.92)' });
-        escribir(ctx, `S/ ${prenda.precio}`, 90, 1378, W - 180, 60, { tamano: 44, color: '#FFFFFF', alinear: 'right' });
-      }
-      // Recuadro crema con lo que hay que escribir para pedirla.
-      ctx.fillStyle = COLORES.crema;
-      ctx.fillRect(90, 1470, W - 180, 150);
-      espaciado(ctx, 'Pídela por WhatsApp', W / 2, 1497, { tamano: 20, color: COLORES.gris, alinear: 'center' });
-      escribir(ctx, `escribe «quiero ${datos.numero ?? ''}»`, 110, 1535, W - 220, 70, {
-        tamano: 54,
-        italica: true,
-        color: COLORES.tinta,
-        alinear: 'center',
-      });
-      espaciado(ctx, 'Link en la bio · o responde esta historia', W / 2, 1680, {
-        tamano: 20,
-        color: 'rgba(255,255,255,0.9)',
-        alinear: 'center',
-      });
-      if (firma) espaciado(ctx, firma, W / 2, 1730, { tamano: 20, color: 'rgba(255,255,255,0.75)', alinear: 'center' });
-      return lienzo.toDataURL('image/jpeg', 0.92);
-    }
-    if (datos?.sello === 'vendida') await ponerLogo(ctx, prenda?.marca ?? null, 90, 1200);
     escribir(ctx, texto, 90, 1360, W - 180, 230, { tamano: 80, italica: true, color: '#FFFFFF' });
     if (prenda) {
       espaciado(ctx, datosPrenda(prenda), 90, 1620, { tamano: 24, color: 'rgba(255,255,255,0.9)' });
       escribir(ctx, `S/ ${prenda.precio}`, 90, 1612, W - 180, 60, { tamano: 40, color: '#FFFFFF', alinear: 'right' });
     }
     linea(ctx, 90, 1700, W - 90, 'rgba(255,255,255,0.45)');
-    espaciado(
-      ctx,
-      datos?.sello === 'vendida' ? 'Lo nuevo sale primero en el grupo VIP' : 'Grupo VIP · link en la bio',
-      90,
-      1730,
-      { tamano: 20, color: 'rgba(255,255,255,0.9)' },
-    );
+    espaciado(ctx, 'Grupo VIP · link en la bio', 90, 1730, { tamano: 20, color: 'rgba(255,255,255,0.9)' });
     if (firma) espaciado(ctx, firma, 90, 1775, { tamano: 20, color: 'rgba(255,255,255,0.75)' });
   } else if (tipo === 'meme') {
     espaciado(ctx, MARCA, 80, 80, { tamano: 20, color: COLORES.gris });
@@ -1347,21 +1113,25 @@ async function dibujarDiapositiva(
 function Publicacion({ pieza: p, firma }: { pieza: PiezaVista; firma: string }) {
   const d = p.datos as DatosPublicacion;
   const { mostrar } = useToast();
-  const [imagenes, setImagenes] = useState<string[]>([]);
+  // Aprobadas con un diseño anterior: se muestra la imagen que se subió, no una nueva.
+  const subidas = !d.diseno && p.estado !== 'borrador' && d.imagenes?.length ? d.imagenes : null;
+  const [dibujadas, setDibujadas] = useState<string[]>([]);
+  const imagenes = subidas ?? dibujadas;
   const porCodigo = useMemo(() => new Map(p.prendas.map((x) => [x.code, x])), [p.prendas]);
 
   useEffect(() => {
+    if (subidas) return;
     let vivo = true;
     void Promise.all(
       d.diapositivas.map((diap) => dibujarDiapositiva(p.tipo, diap, porCodigo.get(diap.prenda), firma, d, p.prendas)),
     ).then((urls) => {
       IMAGENES.set(p.id, urls);
-      if (vivo) setImagenes(urls);
+      if (vivo) setDibujadas(urls);
     });
     return () => {
       vivo = false;
     };
-  }, [d, p.id, p.tipo, p.prendas, porCodigo, firma]);
+  }, [d, subidas, p.id, p.tipo, p.prendas, porCodigo, firma]);
 
   async function guardar() {
     const nombre = p.titulo.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);

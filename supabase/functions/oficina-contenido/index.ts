@@ -97,6 +97,18 @@ interface Prenda {
   con_modelo: boolean;
   foto: string | null;
   foto_mediana: string | null;
+  /** Historias: nombre según la ficha («Pantalón carpintero») y cada foto con lo que muestra. */
+  nombre?: string;
+  fotos?: FotoPrenda[];
+}
+
+/** Foto de una prenda: puesta en un modelo, sola o de cerca, y dónde está la prenda (0–1000). */
+interface FotoPrenda {
+  clase: 'modelo' | 'sola' | 'detalle';
+  url: string;
+  mediana: string | null;
+  x: number;
+  y: number;
 }
 
 // ── 1. Cazador (Instagram vía Apify) ────────────────────────────────────
@@ -841,98 +853,293 @@ export function marcaReconocida(marca: string | null | undefined) {
   return Boolean(marca && MARCAS_RECONOCIDAS.test(marca));
 }
 
-// ── 1. «Se fue volando»: historias VENDIDA ──────────────────────────────
+// ── 1. Historias con prendas ────────────────────────────────────────────
+// Seis diseños aprobados por el dueño (01/01): cuatro para una prenda
+// (portada, ficha, díptico y detalle), la selección de cuatro y las vendidas
+// del día. Los dibuja la app (apps/web/lib/historias.ts).
 
-/** Hashtags fijos de las piezas que no escribe la IA. */
 const HASHTAGS_BASE = ['ropaamericana', 'ropavintage', 'thriftperu', 'modaperu'];
 
+const SIGLAS = new Set(['NFL', 'NBA', 'MLB', 'NHL', 'GAP', 'LA', 'NY', 'SB', 'USA', 'UCLA', 'NASCAR', 'DKNY', 'BDG', 'DC', 'AE']);
+
+/** «DOCKERS» → «Dockers», «Lee ( NUEVO)» → «Lee». Las siglas y las marcas bien escritas quedan igual. */
+function marcaBonita(marca: string | null) {
+  const limpia = (marca ?? '').replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  if (!limpia) return null;
+  if (limpia !== limpia.toUpperCase() || limpia.includes('.') || limpia.includes('&')) return limpia;
+  return limpia
+    .split(' ')
+    .map((p) => (SIGLAS.has(p) ? p : p === 'X' ? 'x' : p.charAt(0) + p.slice(1).toLowerCase()))
+    .join(' ');
+}
+
+type Grupo = 'Pantalones' | 'Shorts' | 'Camisas' | 'Casacas' | 'Poleras' | 'Polos' | 'Chompas';
+
+/**
+ * Nombre de la prenda según su ficha de Percha. Nunca sale de la foto: antes
+ * la IA miraba al modelo y le decía «polera» a un pantalón.
+ */
+function nombrarPrenda(tipo: string | null, descripcion: string | null): { nombre: string; grupo: Grupo | null } | null {
+  const d = (descripcion ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const hay = (re: RegExp) => re.test(d);
+  if (tipo === 'accesorio' || hay(/\b(gorr[oa]s?|beanie|bucket|sombrero|cartera|bolso|mochila|lentes|medias|bikini|ropa de bano)\b/)) return null;
+  const n = (nombre: string, grupo: Grupo | null) => ({ nombre, grupo });
+  const primera = d.split(/\s+/)[0] ?? '';
+  switch (tipo) {
+    case 'jean':
+      return n('Jean', 'Pantalones');
+    case 'pantalon':
+      if (hay(/\bleggings?\b/)) return n('Leggings', null);
+      if (hay(/\bcargo\b/)) return n('Pantalón cargo', 'Pantalones');
+      if (hay(/\bcarpintero\b/)) return n('Pantalón carpintero', 'Pantalones');
+      if (hay(/\bchino\b/)) return n('Pantalón chino', 'Pantalones');
+      if (hay(/\bjogger\b/)) return n('Jogger', 'Pantalones');
+      if (hay(/\b(buzo|deportivo)\b/)) return n('Pantalón deportivo', 'Pantalones');
+      return n('Pantalón', 'Pantalones');
+    case 'short':
+      if (hay(/\b(boardshort|bano|playa)\b/)) return n('Short de baño', 'Shorts');
+      if (hay(/\bbermuda\b/)) return n('Bermuda', 'Shorts');
+      if (hay(/\b(deportivo|running|basquetbol)\b/)) return n('Short deportivo', 'Shorts');
+      return n('Short', 'Shorts');
+    case 'camisa':
+      if (hay(/\bhawaiana\b/)) return n('Camisa hawaiana', 'Camisas');
+      if (hay(/\bfranela\b/)) return n('Camisa de franela', 'Camisas');
+      if (hay(/\b(lino|linen)\b/)) return n('Camisa de lino', 'Camisas');
+      if (hay(/\b(cuadros|tartan|gingham)\b/)) return n('Camisa a cuadros', 'Camisas');
+      if (hay(/\brayas\b/)) return n('Camisa a rayas', 'Camisas');
+      return n('Camisa', 'Camisas');
+    case 'casaca':
+      if (hay(/\bchaleco\b/)) return n('Chaleco', 'Casacas');
+      if (hay(/\bcardigan\b/)) return n('Cárdigan', null);
+      if (primera === 'blazer') return n('Blazer', null);
+      if (hay(/\banorak\b/)) return n('Anorak', 'Casacas');
+      if (hay(/\b(polar|fleece|sherpa)\b/)) return n('Casaca polar', 'Casacas');
+      if (hay(/\b(cortaviento|rompeviento)s?\b/)) return n('Cortaviento', 'Casacas');
+      return n('Casaca', 'Casacas');
+    case 'polera':
+    case 'polo':
+      if (/^(sueter|chompa)$/.test(primera)) return n('Chompa', 'Chompas');
+      if (primera === 'cardigan') return n('Cárdigan', null);
+      if (primera === 'chaleco') return n('Chaleco', 'Casacas');
+      if (primera === 'blusa') return n('Blusa', null);
+      if (hay(/\b(musculosa|sin mangas|tank)\b/)) return n('Musculosa', null);
+      if (hay(/\b(crop )?top\b/)) return n('Top', null);
+      if (tipo === 'polera' || hay(/\b(sudadera|hoodie|crewneck)\b/)) {
+        if (hay(/\b(hoodie|capucha)\b/) && !hay(/\bsin capucha\b/)) return n('Polera con capucha', 'Poleras');
+        if (hay(/\b(polar|fleece)\b/)) return n('Polera polar', 'Poleras');
+        if (hay(/\b(cuarto|medi[ao]) (de )?(zip|zipper|cremallera|cierre|broche)|\bcierre cuarto\b/)) return n('Polera de medio cierre', 'Poleras');
+        return n('Polera', 'Poleras');
+      }
+      if (hay(/\bmanga larga\b/)) return n('Polo manga larga', 'Polos');
+      return n('Polo', 'Polos');
+    default:
+      if (hay(/\benterizo\b/)) return n('Enterizo', null);
+      if (hay(/\b(musculosa|tank)\b/)) return n('Musculosa', null);
+      if (hay(/\bblusa\b/)) return n('Blusa', null);
+      if (hay(/\btop\b/)) return n('Top', null);
+      return null;
+  }
+}
+
+const esDeAbajo = (p: Prenda) => /^(pant|jean|jogger|leggings|short|bermuda)/i.test(p.nombre ?? '');
+
+// La IA ya no dice qué prenda es (eso sale de la ficha): solo mira qué muestra
+// cada foto y en qué punto está la prenda, para recortar sin dejarla fuera.
+const MODELO_VISTA = 'claude-haiku-5-5';
+const ESQUEMA_FOTOS = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['fotos'],
+  properties: {
+    fotos: {
+      type: 'array',
+      description: 'Una por cada foto, en el mismo orden.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['clase', 'x', 'y'],
+        properties: {
+          clase: { type: 'string', enum: ['modelo', 'sola', 'detalle'] },
+          x: { type: 'integer' },
+          y: { type: 'integer' },
+        },
+      },
+    },
+  },
+};
+
+async function mirarFotos(nombre: string, marca: string | null, fotos: { url: string; mediana: string | null }[]): Promise<FotoPrenda[]> {
+  // Si la IA falla, vale el orden de siempre: modelo, sola, de cerca.
+  const porOrden = fotos.map((f, n) => ({
+    ...f,
+    clase: (n === 0 ? 'modelo' : n === 1 ? 'sola' : 'detalle') as FotoPrenda['clase'],
+    x: 500,
+    y: n === 0 && /^(pant|jean|jogger|leggings|short|bermuda)/i.test(nombre) ? 680 : 500,
+  }));
+  try {
+    const r = await anthropic.messages.create({
+      model: MODELO_VISTA,
+      max_tokens: 2000,
+      output_config: { format: { type: 'json_schema', schema: ESQUEMA_FOTOS } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            ...fotos.map((f) => ({ type: 'image' as const, source: { type: 'url' as const, url: f.mediana ?? f.url } })),
+            {
+              type: 'text',
+              text: `Son ${fotos.length} fotos de la misma prenda en venta: ${nombre}${marca ? ` de la marca ${marca}` : ''}. Por cada foto, en orden, di su clase: «modelo» si una persona la lleva puesta, «sola» si se ve la prenda entera y extendida sin persona, «detalle» si es de cerca o la prenda sale doblada o cortada. Y da el punto donde está el centro de ESA prenda (no otra ropa que lleve la persona): x de 0 (izquierda) a 1000 (derecha), y de 0 (arriba) a 1000 (abajo).`,
+            },
+          ],
+        },
+      ],
+    });
+    const bloque = r.content.find((b) => b.type === 'text');
+    if (!bloque || bloque.type !== 'text') throw new Error(`sin texto (${r.stop_reason})`);
+    const vistas = (JSON.parse(bloque.text) as { fotos: { clase: FotoPrenda['clase']; x: number; y: number }[] }).fotos;
+    if (vistas.length !== fotos.length) throw new Error('faltan fotos en la respuesta');
+    const dentro = (n: number) => Math.min(1000, Math.max(0, Math.round(n)));
+    return fotos.map((f, n) => {
+      const v = vistas[n]!;
+      // (0,0) es la IA diciendo que no la encontró.
+      return v.x || v.y ? { ...f, clase: v.clase, x: dentro(v.x), y: dentro(v.y) } : { ...porOrden[n]!, clase: v.clase };
+    });
+  } catch (e) {
+    console.error('mirarFotos', textoDeError(e));
+    return porOrden;
+  }
+}
+
+/** Prendas listas para una historia: nombre de la ficha, datos y fotos clasificadas. Salta los accesorios. */
+async function armarPrendas(ids: string[]): Promise<Map<string, Prenda & { grupo: Grupo | null }>> {
+  const listas = new Map<string, Prenda & { grupo: Grupo | null }>();
+  if (!ids.length) return listas;
+  const [{ data: items }, { data: vista }, { data: fotos }] = await Promise.all([
+    admin.from('items').select('id, code, ai_tipo, ai_desc, con_modelo').in('id', ids),
+    admin.from('items_view').select('id, brand_name, size_label, price_cents').in('id', ids),
+    admin.from('item_photos').select('item_id, storage_path, thumb_path, position').in('item_id', ids).eq('status', 'ready').order('position'),
+  ]);
+  const firmadas = await admin.storage
+    .from('item-photos')
+    .createSignedUrls((fotos ?? []).map((f) => f.storage_path as string), 30 * 86400);
+  const urlDe = new Map((firmadas.data ?? []).map((x) => [x.path, x.signedUrl]));
+  const armar = async (i: NonNullable<typeof items>[number]) => {
+    const como = nombrarPrenda(i.ai_tipo as string | null, i.ai_desc as string | null);
+    if (!como) return;
+    const v = (vista ?? []).find((x) => x.id === i.id);
+    const marca = marcaBonita((v?.brand_name as string | null) ?? null);
+    const suyas = (fotos ?? [])
+      .filter((f) => f.item_id === i.id && urlDe.get(f.storage_path as string))
+      .slice(0, 4)
+      .map((f) => ({
+        url: urlDe.get(f.storage_path as string)!,
+        mediana: f.thumb_path ? `${URL_SUPABASE}/storage/v1/object/public/item-thumbs/${f.thumb_path}` : null,
+      }));
+    if (!suyas.length) return;
+    listas.set(i.id as string, {
+      code: i.code as string,
+      tipo: i.ai_tipo as string | null,
+      descripcion: null,
+      marca,
+      talla: (v?.size_label as string | null) ?? null,
+      precio: Math.round(((v?.price_cents as number | null) ?? 0) / 100),
+      con_modelo: Boolean(i.con_modelo),
+      foto: suyas[0]!.url,
+      foto_mediana: suyas[0]!.mediana,
+      nombre: como.nombre,
+      grupo: como.grupo,
+      fotos: await mirarFotos(como.nombre, marca, suyas),
+    });
+  };
+  // De 12 en 12, para no chocar con el límite de la IA.
+  for (let n = 0; n < (items ?? []).length; n += 12) await Promise.all(items!.slice(n, n + 12).map(armar));
+  return listas;
+}
+
+const fotoDe = (p: Prenda, clase: FotoPrenda['clase']) => p.fotos?.find((f) => f.clase === clase);
+const sinGrupo = ({ grupo: _, ...p }: Prenda & { grupo: Grupo | null }): Prenda => p;
+
+type Diseno = 'portada' | 'ficha' | 'diptico' | 'detalle';
+
+/** Reparte los cuatro diseños: nunca dos iguales seguidos y solo los que le quedan bien a cada prenda. */
+function repartirDisenos(prendas: Prenda[]): Diseno[] {
+  const usos: Record<Diseno, number> = { portada: 0, ficha: 0, diptico: 0, detalle: 0 };
+  let anterior: Diseno | null = null;
+  return prendas.map((p) => {
+    const puesta = fotoDe(p, 'modelo');
+    const sola = fotoDe(p, 'sola');
+    const sirven: Diseno[] = [];
+    // En la portada el texto va al costado: un pantalón al centro quedaría tapado.
+    if (puesta && (!esDeAbajo(p) || Math.abs(puesta.x - 500) >= 90)) sirven.push('portada');
+    if (puesta && sola) sirven.push('ficha');
+    // El díptico recorta la foto a lo ancho: a un pantalón le corta las piernas.
+    if (puesta && sola && !esDeAbajo(p)) sirven.push('diptico');
+    if (puesta && fotoDe(p, 'detalle')) sirven.push('detalle');
+    const opciones = sirven.filter((d) => d !== anterior);
+    const elegido = [...(opciones.length ? opciones : sirven)].sort((a, b) => usos[a] - usos[b])[0] ?? 'portada';
+    usos[elegido]++;
+    anterior = elegido;
+    return elegido;
+  });
+}
+
+// ── 1a. Historias VENDIDAS: una sola con las ventas del día ─────────────
+
+const VENDIDAS_POR_HISTORIA = 4;
+
+function filaVendidas(storeId: string, origen: string, prendas: Prenda[]) {
+  return {
+    store_id: storeId,
+    tipo: 'historia',
+    titulo: `Vendidas: ${prendas.map((p) => p.marca ?? p.nombre).join(', ')}`,
+    origen_id: origen,
+    datos: {
+      sello: 'vendida',
+      diseno: 'vendidas',
+      diapositivas: [{ texto: 'Agotados', prenda: prendas[0]!.code }],
+      caption_instagram: 'Agotado. Lo nuevo sale primero en el grupo VIP. Link en la bio.',
+      hashtags: HASHTAGS_BASE,
+    },
+    prendas,
+  };
+}
+
 async function vendidas(storeId: string) {
-  const desde = new Date(Date.now() - 3 * 86400000).toISOString();
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
   const { data: items } = await admin
     .from('items')
-    .select('id, code, con_modelo, sold_at')
+    .select('id, code')
     .eq('store_id', storeId)
     .eq('status', 'sold')
+    .eq('con_modelo', true)
     .is('deleted_at', null)
-    .gte('sold_at', desde)
+    .gte('sold_at', new Date(Date.now() - 3 * 86400000).toISOString())
     .order('sold_at', { ascending: false })
     .limit(40);
   if (!items?.length) return 0;
 
   const { data: hechas } = await admin
     .from('piezas_contenido')
-    .select('origen_id')
+    .select('prendas')
     .eq('store_id', storeId)
-    .in('origen_id', items.map((i) => `vendida:${i.code}`));
-  const ya = new Set((hechas ?? []).map((h) => h.origen_id as string));
+    .like('origen_id', 'vendida%')
+    .gte('created_at', new Date(Date.now() - 15 * 86400000).toISOString());
+  const ya = new Set((hechas ?? []).flatMap((h) => ((h.prendas ?? []) as Prenda[]).map((p) => p.code)));
 
-  // Solo con foto de modelo (va en la posición 1) y de marca reconocida: es lo que luce en Instagram.
-  const candidatas = items.filter((i) => !ya.has(`vendida:${i.code}`) && i.con_modelo);
+  // Solo con foto de modelo y de marca reconocida: es lo que luce en Instagram.
+  const candidatas = items.filter((i) => !ya.has(i.code as string));
   if (!candidatas.length) return 0;
-  const { data: vista } = await admin
-    .from('items_view')
-    .select('id, brand_name, size_label, price_cents')
-    .in('id', candidatas.map((i) => i.id as string));
+  const { data: vista } = await admin.from('items_view').select('id, brand_name').in('id', candidatas.map((i) => i.id as string));
   const conMarca = new Set((vista ?? []).filter((v) => marcaReconocida(v.brand_name as string | null)).map((v) => v.id as string));
-  const nuevas = candidatas.filter((i) => conMarca.has(i.id as string)).slice(0, 4);
-  if (!nuevas.length) return 0;
-
-  const ids = nuevas.map((i) => i.id as string);
-  const [{ data: fotos }] = await Promise.all([
-    admin
-      .from('item_photos')
-      .select('item_id, storage_path, thumb_path, position')
-      .in('item_id', ids)
-      .eq('status', 'ready')
-      .order('position'),
-  ]);
-  const datosDe = new Map((vista ?? []).map((v) => [v.id as string, v]));
-  const fotoDe = new Map<string, { storage_path: string; thumb_path: string | null }>();
-  for (const f of fotos ?? []) if (!fotoDe.has(f.item_id)) fotoDe.set(f.item_id, f);
-
-  const conFoto = nuevas.filter((i) => fotoDe.has(i.id));
-  if (!conFoto.length) return 0;
-  const firmadas = await admin.storage
-    .from('item-photos')
-    .createSignedUrls(conFoto.map((i) => fotoDe.get(i.id)!.storage_path), 30 * 86400);
-  const urlDe = new Map((firmadas.data ?? []).map((x) => [x.path, x.signedUrl]));
-
-  const filas = conFoto.map((i) => {
-    const v = datosDe.get(i.id);
-    const f = fotoDe.get(i.id)!;
-    const marca = (v?.brand_name as string | null) ?? null;
-    const talla = (v?.size_label as string | null) ?? null;
-    const prenda: Prenda = {
-      code: i.code as string,
-      tipo: null,
-      descripcion: null,
-      marca,
-      talla,
-      precio: Math.round(((v?.price_cents as number | null) ?? 0) / 100),
-      con_modelo: Boolean(i.con_modelo),
-      foto: urlDe.get(f.storage_path) ?? null,
-      foto_mediana: f.thumb_path ? `${URL_SUPABASE}/storage/v1/object/public/item-thumbs/${f.thumb_path}` : null,
-    };
-    return {
-      store_id: storeId,
-      tipo: 'historia',
-      titulo: `Vendida: ${[marca, talla ? `talla ${talla}` : null].filter(Boolean).join(' · ') || i.code}`,
-      origen_id: `vendida:${i.code}`,
-      datos: {
-        sello: 'vendida',
-        diapositivas: [{ texto: '¿Te la perdiste? 😱', prenda: i.code }],
-        caption_instagram: 'Se fue volando ✈️ Las prendas se separan en el grupo VIP antes de llegar a redes. Link en la bio.',
-        hashtags: HASHTAGS_BASE,
-      },
-      prendas: [prenda],
-    };
-  });
-  const { error } = await admin.from('piezas_contenido').upsert(filas, {
-    onConflict: 'store_id,origen_id',
-    ignoreDuplicates: true,
-  });
+  const ids = candidatas.map((i) => i.id as string).filter((id) => conMarca.has(id)).slice(0, VENDIDAS_POR_HISTORIA + 2);
+  const armadas = await armarPrendas(ids);
+  const prendas = ids.flatMap((id) => (armadas.has(id) ? [sinGrupo(armadas.get(id)!)] : [])).slice(0, VENDIDAS_POR_HISTORIA);
+  if (!prendas.length) return 0;
+  const { error } = await admin
+    .from('piezas_contenido')
+    .upsert([filaVendidas(storeId, `vendidas:${hoy}`, prendas)], { onConflict: 'store_id,origen_id', ignoreDuplicates: true });
   if (error) throw error;
-  return filas.length;
+  return 1;
 }
 
 // ── 1b. Historias DISPONIBLE: prendas a la venta, con foto de modelo ────
@@ -944,147 +1151,71 @@ const HISTORIAS_POR_DIA = 14;
 /** Una prenda no vuelve a salir en historia antes de estos días. */
 const DIAS_SIN_REPETIR = 10;
 
-/** Accesorios: en la foto de modelo luce la ropa, no el gorro, y la historia confunde qué se vende. */
-const ACCESORIOS = /\b(gorr[oa]s?|beanie|bucket|sombrero|cartera|bolso|mochila|lentes|medias)\b/i;
-
-const FRASES_DISPONIBLE = [
-  'Pieza única',
-  'Recién llegada',
-  'Solo hay una',
-  'Para los que saben',
-  'Vintage de verdad',
-  'Antes que se vaya',
-];
-
 /** Número corto del código: PR-001050 → 1050. */
 function numeroCorto(code: string) {
   return String(Number(code.replace(/\D/g, '')));
 }
 
-// La flecha «a mano» de las historias DISPONIBLE: la IA mira la foto y dice
-// dónde está la prenda que se vende (no el jean ni la cartera del modelo).
-const MODELO_VISTA = 'claude-haiku-5-5';
-const ESQUEMA_FLECHA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['se_ve', 'x', 'y', 'prenda', 'genero'],
-  properties: {
-    se_ve: { type: 'boolean' },
-    x: { type: 'integer' },
-    y: { type: 'integer' },
-    prenda: { type: 'string' },
-    genero: { type: 'string', enum: ['m', 'f'] },
-  },
-};
-interface Flecha {
-  /** Punto sobre la prenda, de 0 a 1000 respecto a la foto original. */
-  x: number;
-  y: number;
-  /** «casaca», «polo», «hoodie»… y si va con «este» o «esta». */
-  prenda: string;
-  genero: 'm' | 'f';
+async function catalogoDe(storeId: string) {
+  const { data } = await admin.from('stores').select('catalog_slug').eq('id', storeId).maybeSingle();
+  return (data?.catalog_slug as string | null) ?? null;
 }
 
-async function ubicarPrenda(urlFoto: string, marca: string | null): Promise<Flecha | null> {
-  try {
-    const r = await anthropic.messages.create({
-      model: MODELO_VISTA,
-      max_tokens: 2000,
-      system:
-        'Ayudas a una tienda de ropa vintage de Perú. En la foto un modelo lleva puesta la prenda que se vende (casi siempre la de arriba: casaca, polera, polo, camisa, chompa, hoodie, chaleco; a veces un short o pantalón). Ubica ESA prenda, no los accesorios ni lo que no es de la marca.',
-      output_config: { format: { type: 'json_schema', schema: ESQUEMA_FLECHA } },
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'url', url: urlFoto } },
-            {
-              type: 'text',
-              text: `La prenda que se vende es de la marca ${marca ?? 'desconocida'}. Devuelve un punto en el centro del pecho de esa prenda (o en el centro de la prenda si no es de arriba): x de 0 (borde izquierdo) a 1000 (borde derecho) e y de 0 (arriba) a 1000 (abajo) de la foto. En «prenda» pon una sola palabra en español de Perú, en minúscula (casaca, polera, polo, camisa, chompa, hoodie, chaleco, short, pantalón), y en «genero» si va con «este» (m) o «esta» (f). Si no se ve una prenda puesta, se_ve = false.`,
-            },
-          ],
-        },
-      ],
-    });
-    const bloque = r.content.find((b) => b.type === 'text');
-    if (!bloque || bloque.type !== 'text') {
-      ultimoErrorFlecha = `sin texto (${r.stop_reason})`;
-      return null;
-    }
-    const v = JSON.parse(bloque.text) as Flecha & { se_ve: boolean };
-    if (!v.se_ve) return null;
-    const dentro = (n: number) => Math.min(1000, Math.max(0, Math.round(n)));
-    const prenda = v.prenda.trim().toLowerCase().split(/\s+/)[0] ?? '';
-    if (!prenda || prenda.length > 14) return null;
-    return { x: dentro(v.x), y: dentro(v.y), prenda, genero: v.genero === 'f' ? 'f' : 'm' };
-  } catch (e) {
-    console.error('ubicarPrenda', textoDeError(e));
-    ultimoErrorFlecha = textoDeError(e);
-    return null;
-  }
-}
-let ultimoErrorFlecha = '';
-
-/** Pone la flecha a las historias DISPONIBLE por revisar que salieron sin ella. */
-async function completarFlechas(storeId: string) {
-  const { data: piezas } = await admin
-    .from('piezas_contenido')
-    .select('id, datos, prendas')
-    .eq('store_id', storeId)
-    .eq('estado', 'borrador')
-    .like('origen_id', 'disponible:%');
-  let puestas = 0;
-  for (const p of piezas ?? []) {
-    const datos = (p.datos ?? {}) as Record<string, unknown>;
-    const prenda = ((p.prendas ?? []) as Prenda[])[0];
-    if (datos.flecha || !prenda?.foto) continue;
-    const flecha = await ubicarPrenda(prenda.foto, prenda.marca);
-    if (!flecha) continue;
-    await admin.from('piezas_contenido').update({ datos: { ...datos, flecha } }).eq('id', p.id);
-    puestas++;
-  }
-  return { ok: true, flechas: puestas, ...(ultimoErrorFlecha ? { error: ultimoErrorFlecha } : {}) };
+function contenidoDisponible(p: Prenda, diseno: Diseno, slug: string | null) {
+  const num = numeroCorto(p.code);
+  const link = slug ? `${APP_URL}/c/${slug}/${num}` : null;
+  const que = [p.nombre, p.marca].filter(Boolean).join(' ');
+  const detalle = [que, p.talla ? `talla ${p.talla}` : null, `S/${p.precio}`].filter(Boolean).join(' · ');
+  return {
+    titulo: `Disponible: ${[que, p.talla ? `talla ${p.talla}` : null].filter(Boolean).join(' · ')}`,
+    datos: {
+      sello: 'disponible',
+      diseno,
+      diapositivas: [{ texto: que, prenda: p.code }],
+      numero: num,
+      link,
+      caption_instagram: `${detalle}\n\nResponde «${num}» a esta historia o escríbenos por WhatsApp.`,
+      texto_whatsapp: `${detalle}\nPídela aquí 👉 ${link ?? `escríbenos «quiero ${num}»`}`,
+      hashtags: HASHTAGS_BASE,
+    },
+    prendas: [p],
+  };
 }
 
-async function disponibles(storeId: string, cuantas: number) {
-  if (cuantas <= 0) return 0;
-  const { data: tienda } = await admin.from('stores').select('catalog_slug').eq('id', storeId).maybeSingle();
-  const slug = (tienda?.catalog_slug as string | null) ?? null;
-
+/** Prendas a la venta con foto de modelo y marca reconocida, de la más nueva a la más antigua. */
+async function aLaVenta(storeId: string) {
   const { data: items } = await admin
     .from('items')
-    .select('id, code, created_at, ai_desc')
+    .select('id, code, ai_tipo, ai_desc')
     .eq('store_id', storeId)
     .eq('status', 'available')
     .eq('con_modelo', true)
     .gt('price_cents', 0)
     .is('deleted_at', null)
-    .not('ai_desc', 'ilike', '%gorra%')
     .order('created_at', { ascending: false })
     .limit(400);
-  if (!items?.length) return 0;
+  if (!items?.length) return [];
+  const { data: vista } = await admin.from('items_view').select('id, brand_name').in('id', items.map((i) => i.id as string));
+  const marcaDe = new Map((vista ?? []).map((v) => [v.id as string, v.brand_name as string | null]));
+  return items.flatMap((i) => {
+    const como = nombrarPrenda(i.ai_tipo as string | null, i.ai_desc as string | null);
+    const marca = marcaDe.get(i.id as string) ?? null;
+    return como && marcaReconocida(marca)
+      ? [{ id: i.id as string, code: i.code as string, grupo: como.grupo, marca: marcaBonita(marca) }]
+      : [];
+  });
+}
 
-  // Las que ya salieron en historia hace poco no se repiten.
-  const desde = new Date(Date.now() - DIAS_SIN_REPETIR * 86400000).toISOString();
+async function disponibles(storeId: string, cuantas: number) {
+  if (cuantas <= 0) return 0;
   const { data: recientes } = await admin
     .from('piezas_contenido')
     .select('origen_id')
     .eq('store_id', storeId)
     .like('origen_id', 'disponible:%')
-    .gte('created_at', desde);
+    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR * 86400000).toISOString());
   const yaSalio = new Set((recientes ?? []).map((r) => String(r.origen_id).split(':')[1]));
-
-  const { data: vista } = await admin
-    .from('items_view')
-    .select('id, brand_name, size_label, price_cents')
-    .in('id', items.map((i) => i.id as string));
-  const datosDe = new Map((vista ?? []).map((v) => [v.id as string, v]));
-  const candidatas = items.filter(
-    (i) =>
-      !yaSalio.has(i.code as string) &&
-      !ACCESORIOS.test((i.ai_desc as string | null) ?? '') &&
-      marcaReconocida(datosDe.get(i.id as string)?.brand_name as string | null),
-  );
+  const candidatas = (await aLaVenta(storeId)).filter((i) => !yaSalio.has(i.code));
   if (!candidatas.length) return 0;
 
   // Mitad de lo más nuevo y mitad al azar del resto, para que rote todo el stock.
@@ -1093,125 +1224,52 @@ async function disponibles(storeId: string, cuantas: number) {
   const resto = candidatas.slice(nuevas).sort(() => Math.random() - 0.5);
   elegidas.push(...resto.slice(0, cuantas - elegidas.length));
 
-  const ids = elegidas.map((i) => i.id as string);
-  const { data: fotos } = await admin
-    .from('item_photos')
-    .select('item_id, storage_path, thumb_path, position')
-    .in('item_id', ids)
-    .eq('status', 'ready')
-    .order('position');
-  const fotoDe = new Map<string, { storage_path: string; thumb_path: string | null }>();
-  for (const f of fotos ?? []) if (!fotoDe.has(f.item_id)) fotoDe.set(f.item_id, f);
-  const conFoto = elegidas.filter((i) => fotoDe.has(i.id as string));
-  if (!conFoto.length) return 0;
-  const firmadas = await admin.storage
-    .from('item-photos')
-    .createSignedUrls(conFoto.map((i) => fotoDe.get(i.id as string)!.storage_path), 30 * 86400);
-  const urlDe = new Map((firmadas.data ?? []).map((x) => [x.path, x.signedUrl]));
-
-  const flechas = await Promise.all(
-    conFoto.map((i) => {
-      const url = urlDe.get(fotoDe.get(i.id as string)!.storage_path);
-      return url ? ubicarPrenda(url, (datosDe.get(i.id as string)?.brand_name as string | null) ?? null) : null;
-    }),
-  );
-
+  const [armadas, slug] = await Promise.all([armarPrendas(elegidas.map((i) => i.id)), catalogoDe(storeId)]);
+  const prendas = elegidas.flatMap((i) => (armadas.has(i.id) ? [sinGrupo(armadas.get(i.id)!)] : []));
+  if (!prendas.length) return 0;
+  const disenos = repartirDisenos(prendas);
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
-  const filas = conFoto.map((i, n) => {
-    const v = datosDe.get(i.id as string);
-    const f = fotoDe.get(i.id as string)!;
-    const marca = (v?.brand_name as string | null) ?? null;
-    const talla = (v?.size_label as string | null) ?? null;
-    const precio = Math.round(((v?.price_cents as number | null) ?? 0) / 100);
-    const num = numeroCorto(i.code as string);
-    const link = slug ? `${APP_URL}/c/${slug}/${num}` : null;
-    const prenda: Prenda = {
-      code: i.code as string,
-      tipo: null,
-      descripcion: null,
-      marca,
-      talla,
-      precio,
-      con_modelo: true,
-      foto: urlDe.get(f.storage_path) ?? null,
-      foto_mediana: f.thumb_path ? `${URL_SUPABASE}/storage/v1/object/public/item-thumbs/${f.thumb_path}` : null,
-    };
-    const detalle = [marca, talla ? `talla ${talla}` : null, `S/${precio}`].filter(Boolean).join(' · ');
-    return {
-      store_id: storeId,
-      tipo: 'historia',
-      titulo: `Disponible: ${[marca, talla ? `talla ${talla}` : null].filter(Boolean).join(' · ') || i.code}`,
-      origen_id: `disponible:${i.code}:${hoy}`,
-      datos: {
-        sello: 'disponible',
-        diapositivas: [{ texto: FRASES_DISPONIBLE[(Number(num) + n) % FRASES_DISPONIBLE.length]!, prenda: i.code }],
-        numero: num,
-        flecha: flechas[n],
-        link,
-        caption_instagram: `Disponible ✨ ${detalle}\n\nEscríbenos «quiero ${num}» por WhatsApp o responde esta historia.`,
-        texto_whatsapp: `✨ Disponible: ${detalle}\nPídela aquí 👉 ${link ?? `escríbenos «quiero ${num}»`}`,
-        hashtags: HASHTAGS_BASE,
-      },
-      prendas: [prenda],
-    };
-  });
-  const { error } = await admin.from('piezas_contenido').upsert(filas, {
-    onConflict: 'store_id,origen_id',
-    ignoreDuplicates: true,
-  });
+  const ahora = Date.now();
+  const filas = prendas.map((p, n) => ({
+    store_id: storeId,
+    tipo: 'historia',
+    origen_id: `disponible:${p.code}:${hoy}`,
+    // Un segundo de diferencia: así la pantalla respeta el orden y los diseños salen alternados.
+    created_at: new Date(ahora - n * 1000).toISOString(),
+    ...contenidoDisponible(p, disenos[n]!, slug),
+  }));
+  const { error } = await admin.from('piezas_contenido').upsert(filas, { onConflict: 'store_id,origen_id', ignoreDuplicates: true });
   if (error) throw error;
   return filas.length;
 }
 
-// ── 1c. Historias para que RESPONDAN o entren al grupo ──────────────────
-// Cinco modelos aprobados por el dueño (21/12). Cada noche salen dos: uno
-// para responder (¿cuál te llevas?, ¿cuánto cuesta?, ¿eres talla L?) y uno
-// informativo (cómo comprar o grupo VIP). Los dibuja la app.
+// ── 1c. Selección, cómo comprar y grupo VIP ─────────────────────────────
+// Cada noche salen dos: la selección (cuatro prendas de un mismo tipo, el
+// cliente responde con el número) y una informativa.
 
-type ModeloInteraccion = 'cual' | 'precio' | 'talla' | 'comprar' | 'grupo';
-const PARA_RESPONDER: ModeloInteraccion[] = ['cual', 'talla', 'precio'];
-const INFORMATIVAS: ModeloInteraccion[] = ['comprar', 'grupo'];
-
-const TEXTOS_INTERACCION: Record<ModeloInteraccion, { titulo: string; texto: string; caption: string }> = {
-  cual: {
-    titulo: '¿Cuál te llevas?',
-    texto: '¿Cuál te llevas?',
-    caption: '¿Cuál te llevas? Responde 1 o 2 👇',
-  },
-  precio: {
-    titulo: '¿Cuánto crees que cuesta?',
-    texto: '¿Cuánto crees que cuesta?',
-    caption: 'Adivina el precio y responde esta historia 👇',
-  },
-  talla: { titulo: '¿Eres talla…?', texto: '¿Eres talla…?', caption: 'Escribe «quiero» y el número de la que te gustó 👇' },
+const INFORMATIVAS = ['comprar', 'grupo'] as const;
+const TEXTOS_INFORMATIVAS = {
   comprar: {
     titulo: 'Así de fácil es comprar',
-    texto: 'Así de fácil es comprar',
     caption: 'Así de fácil es comprar en American Vintage Club. Link en la bio.',
   },
   grupo: {
     titulo: 'Lo nuevo sale primero en el grupo VIP',
-    texto: 'Lo nuevo sale primero en el grupo VIP',
     caption: 'Lo nuevo sale primero en el grupo VIP. Entrar es gratis: link en la bio.',
   },
 };
 
-async function historiasInteraccion(storeId: string, todas = false) {
+async function historiasInteraccion(storeId: string, selecciones = 1, conInformativa = true) {
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
   const dia = Math.floor(Date.parse(`${hoy}T00:00:00Z`) / 86400000);
-  let modelos = todas
-    ? [...PARA_RESPONDER, ...INFORMATIVAS]
-    : [PARA_RESPONDER[dia % PARA_RESPONDER.length]!, INFORMATIVAS[dia % INFORMATIVAS.length]!];
-
   const { data: hechas } = await admin
     .from('piezas_contenido')
-    .select('origen_id, prendas, created_at')
+    .select('origen_id, prendas, titulo')
     .eq('store_id', storeId)
     .or('origen_id.like.interaccion:%,origen_id.like.disponible:%')
     .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR * 86400000).toISOString())
+    .order('created_at', { ascending: false })
     .limit(400);
-  modelos = modelos.filter((m) => !(hechas ?? []).some((h) => h.origen_id === `interaccion:${hoy}:${m}`));
-  if (!modelos.length) return 0;
   // Ni las que salieron en otra de estas, ni las que ya van hoy en «Disponible».
   const usadas = new Set<string>();
   for (const h of hechas ?? []) {
@@ -1220,125 +1278,138 @@ async function historiasInteraccion(storeId: string, todas = false) {
       for (const p of (h.prendas ?? []) as Prenda[]) usadas.add(p.code);
     }
   }
-
-  const { data: items } = await admin
-    .from('items')
-    .select('id, code, ai_desc')
-    .eq('store_id', storeId)
-    .eq('status', 'available')
-    .eq('con_modelo', true)
-    .gt('price_cents', 0)
-    .is('deleted_at', null)
-    .order('created_at', { ascending: false })
-    .limit(400);
-  const { data: vista } = await admin
-    .from('items_view')
-    .select('id, brand_name, size_label, price_cents')
-    .in('id', (items ?? []).map((i) => i.id as string));
-  const datosDe = new Map((vista ?? []).map((v) => [v.id as string, v]));
-  const libres = (items ?? [])
-    .map((i) => {
-      const v = datosDe.get(i.id as string);
-      return {
-        id: i.id as string,
-        code: i.code as string,
-        desc: (i.ai_desc as string | null) ?? '',
-        marca: (v?.brand_name as string | null) ?? null,
-        talla: (v?.size_label as string | null) ?? null,
-        precio: Math.round(((v?.price_cents as number | null) ?? 0) / 100),
-      };
-    })
-    .filter((i) => i.desc && !ACCESORIOS.test(i.desc) && marcaReconocida(i.marca) && !usadas.has(i.code))
-    .sort(() => Math.random() - 0.5);
-  type Libre = (typeof libres)[number];
-
-  /** Toma prendas de marcas distintas y las saca de la lista. */
-  const tomar = (cuantas: number, sirve: (i: Libre) => boolean = () => true) => {
-    const elegidas: Libre[] = [];
-    for (const i of libres) {
-      if (elegidas.length >= cuantas) break;
-      if (sirve(i) && !elegidas.some((e) => e.marca === i.marca)) elegidas.push(i);
-    }
-    if (elegidas.length < cuantas) return null;
-    for (const e of elegidas) libres.splice(libres.indexOf(e), 1);
-    return elegidas;
-  };
-
+  const yaHecha = (origen: string) => (hechas ?? []).some((h) => h.origen_id === origen);
+  const libres = (await aLaVenta(storeId)).filter((i) => !usadas.has(i.code)).sort(() => Math.random() - 0.5);
   const filas: Record<string, unknown>[] = [];
-  for (const modelo of modelos) {
-    let elegidas: Libre[] | null = [];
-    let talla: string | null = null;
-    if (modelo === 'cual') elegidas = tomar(2);
-    if (modelo === 'precio') elegidas = tomar(1, (i) => i.precio >= 60) ?? tomar(1);
-    if (modelo === 'grupo') elegidas = tomar(1);
-    if (modelo === 'talla') {
-      elegidas = null;
-      const tallas = ['L', 'M', 'XL', 'S', 'XXL'];
-      for (let n = 0; n < tallas.length && !elegidas; n++) {
-        talla = tallas[(Math.floor(dia / PARA_RESPONDER.length) + n) % tallas.length]!;
-        elegidas = tomar(4, (i) => i.talla === talla);
-      }
-    }
-    if (!elegidas) continue;
 
-    const { data: fotos } = elegidas.length
-      ? await admin
-          .from('item_photos')
-          .select('item_id, storage_path, thumb_path, position')
-          .in('item_id', elegidas.map((i) => i.id))
-          .eq('status', 'ready')
-          .order('position')
-      : { data: [] };
-    const prendas: Prenda[] = [];
-    const puntos: Record<string, { x: number; y: number }> = {};
-    for (const i of elegidas) {
-      const f = (fotos ?? []).find((x) => x.item_id === i.id);
-      if (!f) continue;
-      const { data: firmada } = await admin.storage.from('item-photos').createSignedUrl(f.storage_path, 30 * 86400);
-      prendas.push({
-        code: i.code,
-        tipo: null,
-        descripcion: null,
-        marca: i.marca,
-        talla: i.talla,
-        precio: i.precio,
-        con_modelo: true,
-        foto: firmada?.signedUrl ?? null,
-        foto_mediana: f.thumb_path ? `${URL_SUPABASE}/storage/v1/object/public/item-thumbs/${f.thumb_path}` : null,
-      });
-    }
-    if (prendas.length < elegidas.length) continue;
-    // Dónde está la prenda en cada foto, para que el recorte no la deje fuera.
-    await Promise.all(
-      prendas.map(async (p) => {
-        const punto = p.foto ? await ubicarPrenda(p.foto, p.marca) : null;
-        if (punto) puntos[p.code] = { x: punto.x, y: punto.y };
-      }),
-    );
-    const t = TEXTOS_INTERACCION[modelo];
-    const titulo = modelo === 'talla' ? `¿Eres talla ${talla}?` : t.titulo;
+  // Primero los grupos que hace más tiempo no salen.
+  const ultimos = (hechas ?? []).filter((h) => String(h.origen_id).includes(':seleccion')).map((h) => h.titulo as string);
+  const haceCuanto = (g: Grupo) => (ultimos.includes(g) ? ultimos.indexOf(g) : 999);
+  const grupos = [...new Set(libres.flatMap((i) => (i.grupo ? [i.grupo] : [])))].sort((a, b) => haceCuanto(b) - haceCuanto(a));
+  let puestas = yaHecha(`interaccion:${hoy}:seleccion`) ? selecciones : 0;
+  for (const grupo of grupos) {
+    if (puestas >= selecciones) break;
+    const suyas = libres.filter((i) => i.grupo === grupo);
+    // De marcas distintas mientras alcance; dos de más por si alguna no tiene foto sola.
+    const distintas = suyas.filter((i, n) => suyas.findIndex((x) => x.marca === i.marca) === n);
+    const candidatas = [...distintas, ...suyas.filter((i) => !distintas.includes(i))].slice(0, 6);
+    if (candidatas.length < 4) continue;
+    const armadas = await armarPrendas(candidatas.map((i) => i.id));
+    const prendas = candidatas
+      .flatMap((i) => (armadas.has(i.id) ? [sinGrupo(armadas.get(i.id)!)] : []))
+      .filter((p) => fotoDe(p, 'sola'))
+      .slice(0, 4);
+    if (prendas.length < 4) continue;
     filas.push({
       store_id: storeId,
       tipo: 'historia',
-      titulo,
-      origen_id: `interaccion:${hoy}:${modelo}`,
+      titulo: grupo,
+      origen_id: `interaccion:${hoy}:seleccion${puestas ? `-${puestas + 1}` : ''}`,
       datos: {
         sello: 'interaccion',
-        modelo,
-        puntos,
-        diapositivas: [{ texto: modelo === 'talla' ? titulo : t.texto, prenda: prendas[0]?.code ?? '' }],
-        caption_instagram: t.caption,
+        diseno: 'seleccion',
+        diapositivas: [{ texto: grupo, prenda: prendas[0]!.code }],
+        caption_instagram: `${grupo} disponibles. Responde con el número del que te guste.`,
         hashtags: HASHTAGS_BASE,
       },
       prendas,
     });
+    for (const p of prendas) libres.splice(libres.findIndex((i) => i.code === p.code), 1);
+    puestas++;
+  }
+
+  const modelo = INFORMATIVAS[dia % INFORMATIVAS.length]!;
+  if (conInformativa && !yaHecha(`interaccion:${hoy}:${modelo}`)) {
+    const t = TEXTOS_INFORMATIVAS[modelo];
+    const prendas: Prenda[] = [];
+    if (modelo === 'grupo' && libres[0]) {
+      const armada = (await armarPrendas([libres[0].id])).get(libres[0].id);
+      if (armada) prendas.push(sinGrupo(armada));
+    }
+    if (modelo === 'comprar' || prendas.length) {
+      const puesta = prendas[0] && fotoDe(prendas[0], 'modelo');
+      filas.push({
+        store_id: storeId,
+        tipo: 'historia',
+        titulo: t.titulo,
+        origen_id: `interaccion:${hoy}:${modelo}`,
+        datos: {
+          sello: 'interaccion',
+          modelo,
+          puntos: puesta ? { [prendas[0]!.code]: { x: puesta.x, y: puesta.y } } : {},
+          diapositivas: [{ texto: t.titulo, prenda: prendas[0]?.code ?? '' }],
+          caption_instagram: t.caption,
+          hashtags: HASHTAGS_BASE,
+        },
+        prendas,
+      });
+    }
   }
   if (!filas.length) return 0;
-  const { error } = await admin
-    .from('piezas_contenido')
-    .upsert(filas, { onConflict: 'store_id,origen_id', ignoreDuplicates: true });
+  const { error } = await admin.from('piezas_contenido').upsert(filas, { onConflict: 'store_id,origen_id', ignoreDuplicates: true });
   if (error) throw error;
   return filas.length;
+}
+
+// ── 1d. Rehacer las pendientes con los diseños nuevos (01/01) ───────────
+
+/** Solo toca las que siguen por revisar y todavía tienen el diseño viejo. */
+async function rehacerPendientes(storeId: string) {
+  const { data } = await admin
+    .from('piezas_contenido')
+    .select('id, origen_id, datos, prendas, created_at')
+    .eq('store_id', storeId)
+    .eq('estado', 'borrador')
+    .eq('tipo', 'historia')
+    .order('created_at', { ascending: false });
+  const viejas = (data ?? []).filter((p) => !(p.datos as Record<string, unknown>)?.diseno);
+  const de = (prefijo: string) => viejas.filter((p) => String(p.origen_id ?? '').startsWith(prefijo));
+  const codigoDe = (p: (typeof viejas)[number]) => ((p.prendas ?? []) as Prenda[])[0]?.code ?? '';
+  const aVenta = de('disponible:');
+  const sueltas = de('vendida:');
+  const preguntas = de('interaccion:').filter((p) => ['cual', 'talla', 'precio'].includes(String((p.datos as Record<string, unknown>).modelo)));
+
+  const { data: items } = await admin
+    .from('items')
+    .select('id, code')
+    .eq('store_id', storeId)
+    .in('code', [...new Set([...aVenta, ...sueltas].map(codigoDe))]);
+  const idDe = new Map((items ?? []).map((i) => [i.code as string, i.id as string]));
+  const [armadas, slug] = await Promise.all([armarPrendas([...idDe.values()]), catalogoDe(storeId)]);
+  const prendaDe = (p: (typeof viejas)[number]) => {
+    const a = armadas.get(idDe.get(codigoDe(p)) ?? '');
+    return a ? sinGrupo(a) : null;
+  };
+  const falla = (error: unknown) => {
+    if (error) throw error;
+  };
+
+  const buenas = aVenta.flatMap((p) => (prendaDe(p) ? [{ id: p.id as string, prenda: prendaDe(p)!, creada: p.created_at as string }] : []));
+  const disenos = repartirDisenos(buenas.map((b) => b.prenda));
+  const cambios = await Promise.all(
+    buenas.map((b, n) =>
+      admin
+        .from('piezas_contenido')
+        .update({ ...contenidoDisponible(b.prenda, disenos[n]!, slug), created_at: new Date(Date.parse(b.creada) - n * 1000).toISOString() })
+        .eq('id', b.id)
+        .eq('estado', 'borrador'),
+    ),
+  );
+  for (const c of cambios) falla(c.error);
+
+  // Las vendidas sueltas se juntan de cuatro en cuatro.
+  const juntas = sueltas.flatMap((p) => (prendaDe(p) ? [prendaDe(p)!] : []));
+  const filas = [];
+  for (let n = 0; n < juntas.length; n += VENDIDAS_POR_HISTORIA) {
+    filas.push(filaVendidas(storeId, `vendidas:rehecha:${juntas[n]!.code}`, juntas.slice(n, n + VENDIDAS_POR_HISTORIA)));
+  }
+  if (filas.length) falla((await admin.from('piezas_contenido').upsert(filas, { onConflict: 'store_id,origen_id', ignoreDuplicates: true })).error);
+  const selecciones = preguntas.length ? await historiasInteraccion(storeId, 3, false) : 0;
+
+  // Recién con las nuevas guardadas salen las viejas (descartadas, no borradas).
+  const fuera = [...sueltas, ...preguntas, ...aVenta.filter((p) => !prendaDe(p))].map((p) => p.id as string);
+  if (fuera.length) falla((await admin.from('piezas_contenido').update({ estado: 'descartada' }).in('id', fuera).eq('estado', 'borrador')).error);
+  return { ok: true, disponibles: buenas.length, vendidas: filas.length, selecciones, descartadas: fuera.length };
 }
 
 // ── 2. Reseñas de clientes (WhatsApp vía HighLevel) ─────────────────────
@@ -1604,7 +1675,7 @@ async function diaria(storeId: string, conAviso: boolean) {
     if (conAviso && total) {
       const partes = [
         nDisponibles ? `${nDisponibles} historias de disponibles` : '',
-        nVendidas ? `${nVendidas} de vendidas` : '',
+        nVendidas ? 'las vendidas del día' : '',
         nInteraccion ? `${nInteraccion} para que respondan` : '',
         r.creadas ? `${r.creadas} reseñas` : '',
       ]
@@ -1885,10 +1956,8 @@ Deno.serve(async (req) => {
       resultados.push(
         peticion.tipo === 'diaria'
           ? await diaria(aj.store_id, true)
-          : peticion.tipo === 'flechas'
-            ? await completarFlechas(aj.store_id)
-            : peticion.tipo === 'interaccion'
-              ? { ok: true, interaccion: await historiasInteraccion(aj.store_id, true) }
+          : peticion.tipo === 'rehacer'
+            ? await rehacerPendientes(aj.store_id).catch((e) => ({ ok: false, error: textoDeError(e) }))
             : peticion.tipo === 'explorar'
               ? await explorar(aj).catch((e) => ({ ok: false, error: textoDeError(e) }))
               : await tanda(aj, true),
